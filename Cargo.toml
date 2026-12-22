@@ -1,0 +1,11 @@
+[package]
+name = "firefox-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Um browser funcional em Rust, com interface inspirada no Firefox"
+publish = false
+
+[dependencies]
+tao = "0.38"
+wry = "0.58"
+serde_json = "1"

@@ -1,0 +1,104 @@
+# Firefox RS
+
+Projeto de **longo prazo** com uma meta ambiciosa: reconstruir um browser tipo Firefox em Rust.
+
+## Realidade (importante)
+
+O Firefox verdadeiro é o **Gecko**: ≈30 milhões de linhas, maioritariamente C++,
+com 25 anos de trabalho e milhares de engenheiros. Nem a Mozilla conseguiu
+reescrevê-lo em Rust (o projeto Servo ficou pelo caminho). Portanto:
+
+- **Meta:** chegar, ao longo de anos, a um browser completo escrito em Rust.
+- **Hoje (Fase 1):** um browser **real e funcional** em Rust, com interface
+  inspirada no Firefox. O motor de renderização é o **WebView2 do Edge**
+  (via `wry`), não o Gecko. Isto dá-nos uma base que funciona já, enquanto
+  construímos as peças do motor em Rust.
+
+## O que já funciona
+
+**Fase 1 — Shell funcional:**
+- Janela própria estilo Firefox (sem barra de título do Windows)
+- Múltiplas abas, abrir/fechar/selecionar
+- Barra de endereço: domínios viram `https://`, texto vira pesquisa
+- Voltar, avançar, recarregar, página inicial
+- Pesquisa integrada na nova aba
+- Atalhos: `Ctrl+T`, `Ctrl+W`, `Ctrl+L`, `Ctrl+R`, `Ctrl+1..3`
+- Arrasto da janela, minimizar/maximizar/fechar
+- Estado centralizado no Rust; a interface é apenas uma "view"
+
+**Fase 2 — Parser HTML + DOM (em curso):**
+- Tokenizer HTML5 (tags, atributos, entidades, comentários, doctype)
+- Texto raw em `script`/`style`/`title`, elementos void, fecho implícito
+- Estrutura implícita `html`/`head`/`body`, serialização de volta a HTML
+- Utilitário: `firefox-rs --dump-html ficheiro.html`
+
+**Fase 3 — CSS + cascata (início):**
+- Parser de regras, declarações, strings, funções e at-rules
+- Seletores compostos (`tag`, `.classe`, `#id`, `[attr=valor]`) e especificidade
+- Cascata básica ordenada por especificidade
+- Utilitário: `firefox-rs --dump-css ficheiro.css`
+- 16 testes unitários no total
+
+## Estrutura
+
+```
+firefox-rs/
+├── Cargo.toml
+├── src/
+│   ├── main.rs              # loop de eventos, janelas, abas, IPC
+│   ├── engine.rs            # normalização de URLs + módulos do motor
+│   └── engine/
+│       ├── parser.rs        # Fase 2: tokenizer + árvore DOM
+│       └── style.rs         # Fase 3: parser CSS + cascata
+├── ui/
+│   ├── chrome.html          # barra de interface (HTML/CSS/JS)
+│   └── home.html            # página de nova aba
+└── docs/
+    ├── ROADMAP.md           # fases do projeto
+    ├── ARQUITETURA.md       # arquitetura alvo
+    └── PROGRESSO.md         # registo de marcos
+```
+
+## Como correr (Windows)
+
+Requisitos: Rust (edition 2024, Rust ≥ 1.92) e Microsoft Edge/WebView2 Runtime.
+
+```powershell
+cd "C:\Users\Diego\Documents\Projeto Padrão\firefox-rs"
+cargo run
+```
+
+Para build otimizado:
+
+```powershell
+cargo build --release
+.\target\release\firefox-rs.exe
+```
+
+## Como funciona
+
+A interface é HTML/CSS/JS desenhada como o Firefox e corre dentro de uma
+`WebView` filha (`build_as_child`). Cada aba é outra `WebView` filha posicionada
+abaixo da barra de ferramentas. A comunicação usa o canal IPC do `wry`:
+
+```js
+window.ipc.postMessage(JSON.stringify({ cmd: 'navigate', value: 'example.com' }));
+```
+
+O Rust recebe o JSON, executa a ação e devolve o estado completo à interface:
+
+```js
+window.__fx.applyState({ tabs: [...], url: '...', canBack: true, ... });
+```
+
+Assim, a verdade está sempre no Rust — importante quando o motor for
+substituído nas fases seguintes.
+
+## Documentação
+
+- [Roteiro (fases)](docs/ROADMAP.md)
+- [Arquitetura alvo](docs/ARQUITETURA.md)
+
+## Licença
+
+Código próprio. Dependências: MIT/Apache-2.0 (`tao`, `wry`, `serde_json`).

@@ -1,0 +1,485 @@
+//! Firefox RS — projeto de longo prazo para reconstruir um browser em Rust.
+//!
+//! FASE 1 (atual): shell do browser + renderização real via WebView2 (wry/tao).
+//! FASE 2+: substituir o motor por componentes escritos em Rust (ver docs/ROADMAP.md).
+//!
+//! A Interface é HTML/CSS/JS desenhada para imitar o Firefox e comunica com o
+//! Rust por IPC (`window.ipc.postMessage`).
+
+use serde_json::{Value, json};
+use tao::{
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
+    window::WindowBuilder,
+};
+use wry::{
+    Rect, WebView, WebViewBuilder,
+    dpi::{PhysicalPosition, PhysicalSize, Position, Size},
+};
+
+mod engine;
+
+const CHROME_HTML: &str = include_str!("../ui/chrome.html");
+const HOME_HTML: &str = include_str!("../ui/home.html");
+const HOME_URL: &str = "home:";
+
+/// Altura da barra de interface (tabs + toolbar) em pixels lógicos.
+const CHROME_HEIGHT: f64 = 88.0;
+
+/// Script injetado em todas as páginas de conteúdo: atalhos de teclado e
+/// notificação de navegação para o Rust.
+const CONTENT_INIT: &str = r#"
+(function () {
+  function send(obj) {
+    try { window.ipc.postMessage(JSON.stringify(obj)); } catch (e) {}
+  }
+  window.addEventListener('keydown', function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var k = (e.key || '').toLowerCase();
+    var map = {
+      t: 'new-tab', w: 'close-tab', l: 'focus-address', r: 'reload',
+      q: 'close-tab', '1': 'tab-1', '2': 'tab-2', '3': 'tab-3'
+    };
+    if (map[k]) { e.preventDefault(); send({ cmd: map[k] }); }
+  }, true);
+  window.addEventListener('DOMContentLoaded', function () {
+    send({ cmd: 'page-ready' });
+  });
+})();
+"#;
+
+/// Eventos enviados das webviews (que não são `Send`) para o loop principal.
+#[derive(Debug)]
+enum UserEvent {
+    /// Mensagem JSON enviada pela UI ou por uma página de conteúdo.
+    Ui(String),
+    /// Título de uma aba mudou.
+    Title { id: u64, title: String },
+    /// Uma página terminou (ou iniciou) carregamento.
+    Loaded { id: u64, url: String },
+}
+
+struct Tab {
+    id: u64,
+    title: String,
+    url: String,
+    view: WebView,
+    loading: bool,
+}
+
+struct Browser {
+    window: tao::window::Window,
+    chrome: WebView,
+    tabs: Vec<Tab>,
+    active: usize,
+    next_id: u64,
+    width: u32,
+    height: u32,
+    scale: f64,
+    /// (posição original da janela, x do rato, y do rato) em pixels físicos.
+    dragging: Option<(PhysicalPosition<i32>, f64, f64)>,
+    proxy: EventLoopProxy<UserEvent>,
+}
+
+impl Browser {
+    fn chrome_height(&self) -> u32 {
+        (CHROME_HEIGHT * self.scale).round() as u32
+    }
+
+    fn content_rect(&self) -> Rect {
+        let top = self.chrome_height();
+        Rect {
+            position: Position::Physical(PhysicalPosition::new(0, top as i32)),
+            size: Size::Physical(PhysicalSize::new(
+                self.width,
+                self.height.saturating_sub(top),
+            )),
+        }
+    }
+
+    fn hidden_rect(&self) -> Rect {
+        Rect {
+            position: Position::Physical(PhysicalPosition::new(0, 0)),
+            size: Size::Physical(PhysicalSize::new(1, 1)),
+        }
+    }
+
+    /// Reposiciona todas as webviews após criação, seleção ou resize.
+    fn layout(&self) {
+        let top = self.chrome_height();
+        let _ = self.chrome.set_bounds(Rect {
+            position: Position::Physical(PhysicalPosition::new(0, 0)),
+            size: Size::Physical(PhysicalSize::new(self.width, top)),
+        });
+
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if i == self.active {
+                let _ = tab.view.set_visible(true);
+                let _ = tab.view.set_bounds(self.content_rect());
+            } else {
+                let _ = tab.view.set_visible(false);
+                let _ = tab.view.set_bounds(self.hidden_rect());
+            }
+        }
+    }
+
+    /// Envia o estado completo para a UI (padrão de "state sync": a UI é
+    /// uma view dumb, toda a verdade está no Rust).
+    fn sync_ui(&self) {
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                json!({
+                    "id": t.id,
+                    "title": t.title,
+                    "url": t.url,
+                    "active": i == self.active,
+                    "loading": t.loading,
+                })
+            })
+            .collect();
+
+        let active = &self.tabs[self.active];
+        let state = json!({
+            "tabs": tabs,
+            "url": active.url,
+            "displayUrl": engine::display_url(&active.url),
+            "title": active.title,
+            "canBack": active.view.can_go_back().unwrap_or(false),
+            "canForward": active.view.can_go_forward().unwrap_or(false),
+            "loading": active.loading,
+        });
+
+        let js = format!(
+            "if (window.__fx && window.__fx.applyState) window.__fx.applyState({});",
+            state
+        );
+        if let Err(e) = self.chrome.evaluate_script(&js) {
+            eprintln!("[fx] sync_ui: {e}");
+        }
+    }
+
+    fn add_tab(&mut self, url: Option<&str>) {
+        let id = self.next_id;
+        self.next_id += 1;
+
+        let p_ipc = self.proxy.clone();
+        let p_title = self.proxy.clone();
+        let p_load = self.proxy.clone();
+        let builder = WebViewBuilder::new()
+            .with_bounds(self.hidden_rect())
+            .with_ipc_handler(move |req| {
+                let _ = p_ipc.send_event(UserEvent::Ui(req.body().clone()));
+            })
+            .with_document_title_changed_handler(move |title| {
+                let _ = p_title.send_event(UserEvent::Title { id, title });
+            })
+            .with_on_page_load_handler(move |_event, url| {
+                let _ = p_load.send_event(UserEvent::Loaded { id, url });
+            })
+            .with_initialization_script(CONTENT_INIT);
+
+        let built = match url {
+            Some(u) => builder.with_url(u.to_string()).build_as_child(&self.window),
+            None => builder.with_html(HOME_HTML).build_as_child(&self.window),
+        };
+
+        match built {
+            Ok(view) => {
+                let title = match url {
+                    Some(u) => u.to_string(),
+                    None => "Nova aba".to_string(),
+                };
+                let tab = Tab {
+                    id,
+                    title,
+                    url: url.unwrap_or(HOME_URL).to_string(),
+                    view,
+                    loading: false,
+                };
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+                self.layout();
+                self.sync_ui();
+            }
+            Err(e) => eprintln!("[fx] falha ao criar aba: {e}"),
+        }
+    }
+
+    fn close_tab(&mut self, id: u64) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+            self.tabs.remove(pos);
+            if self.active >= self.tabs.len() {
+                self.active = self.tabs.len() - 1;
+            }
+            self.layout();
+            self.sync_ui();
+        }
+    }
+
+    fn select_tab(&mut self, id: u64) {
+        if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+            self.active = pos;
+            self.layout();
+            self.sync_ui();
+        }
+    }
+
+    fn navigate(&mut self, target: &str) {
+        let url = engine::normalize_url(target);
+        let i = self.active;
+        let result = if url == HOME_URL {
+            self.tabs[i].view.load_html(HOME_HTML)
+        } else {
+            self.tabs[i].view.load_url(&url)
+        };
+
+        match result {
+            Ok(()) => {
+                self.tabs[i].url = url.clone();
+                self.tabs[i].title = if url == HOME_URL {
+                    "Nova aba".to_string()
+                } else {
+                    url.clone()
+                };
+                self.tabs[i].loading = true;
+                self.sync_ui();
+            }
+            Err(e) => eprintln!("[fx] navegação falhou: {e}"),
+        }
+    }
+
+    fn handle_ui(&mut self, raw: &str) {
+        let msg: Value = match serde_json::from_str(raw) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let cmd = msg["cmd"].as_str().unwrap_or("");
+
+        match cmd {
+            "ready" => {
+                self.layout();
+                self.sync_ui();
+            }
+            "page-ready" => {
+                // URL vazia: apenas sinaliza que a página acabou de iniciar,
+                // sem substituir o endereço lógico (por exemplo `home:`).
+                if let Some(t) = self.tabs.get(self.active) {
+                    let id = t.id;
+                    let _ = self.proxy.send_event(UserEvent::Loaded {
+                        id,
+                        url: String::new(),
+                    });
+                }
+            }
+            "new-tab" => self.add_tab(None),
+            "close-tab" => {
+                let id = msg["id"]
+                    .as_u64()
+                    .unwrap_or_else(|| self.tabs[self.active].id);
+                self.close_tab(id);
+            }
+            "select" => {
+                if let Some(id) = msg["id"].as_u64() {
+                    self.select_tab(id);
+                }
+            }
+            "tab-1" | "tab-2" | "tab-3" => {
+                let n: usize = cmd.chars().last().unwrap().to_digit(10).unwrap() as usize;
+                if let Some(t) = self.tabs.get(n - 1) {
+                    let id = t.id;
+                    self.select_tab(id);
+                }
+            }
+            "navigate" => {
+                if let Some(value) = msg["value"].as_str() {
+                    self.navigate(value);
+                }
+            }
+            "back" => {
+                let _ = self.tabs[self.active].view.go_back();
+                self.sync_ui();
+            }
+            "forward" => {
+                let _ = self.tabs[self.active].view.go_forward();
+                self.sync_ui();
+            }
+            "reload" => {
+                let _ = self.tabs[self.active].view.reload();
+                self.tabs[self.active].loading = true;
+                self.sync_ui();
+            }
+            "home" => self.navigate(HOME_URL),
+            "focus-address" => {
+                let _ = self.chrome.evaluate_script("document.getElementById('address').focus(); document.getElementById('address').select();");
+            }
+            "minimize" => self.window.set_minimized(true),
+            "maximize" => {
+                let maximized = self.window.is_maximized();
+                self.window.set_maximized(!maximized);
+            }
+            "close" => std::process::exit(0),
+            "drag-start" => {
+                if let Ok(base) = self.window.outer_position() {
+                    let x = msg["x"].as_f64().unwrap_or(0.0) * self.scale;
+                    let y = msg["y"].as_f64().unwrap_or(0.0) * self.scale;
+                    self.dragging = Some((base, x, y));
+                }
+            }
+            "drag-move" => {
+                if let Some((base, sx, sy)) = self.dragging {
+                    let x = msg["x"].as_f64().unwrap_or(0.0) * self.scale;
+                    let y = msg["y"].as_f64().unwrap_or(0.0) * self.scale;
+                    let _ = self.window.set_outer_position(PhysicalPosition::new(
+                        base.x + (x - sx).round() as i32,
+                        base.y + (y - sy).round() as i32,
+                    ));
+                }
+            }
+            "drag-end" => self.dragging = None,
+            other => eprintln!("[fx] comando desconhecido: {other}"),
+        }
+    }
+}
+
+fn main() {
+    // Utilitários de diagnóstico das fases 2 e 3.
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 3 {
+        match args[1].as_str() {
+            "--dump-html" => match std::fs::read_to_string(&args[2]) {
+                Ok(html) => {
+                    let doc = engine::parser::parse(&html);
+                    let mut out = String::new();
+                    doc.serialize(&mut out);
+                    print!("{out}");
+                }
+                Err(e) => eprintln!("[fx] não foi possível ler {}: {e}", args[2]),
+            },
+            "--dump-css" => match std::fs::read_to_string(&args[2]) {
+                Ok(css) => {
+                    let sheet = engine::style::parse(&css);
+                    for rule in &sheet.rules {
+                        println!("{} {{", rule.selectors.join(", "));
+                        for (name, value) in &rule.declarations {
+                            println!("  {name}: {value};");
+                        }
+                        println!("}}");
+                    }
+                }
+                Err(e) => eprintln!("[fx] não foi possível ler {}: {e}", args[2]),
+            },
+            _ => {}
+        }
+        if args[1].starts_with("--dump-") {
+            return;
+        }
+    }
+
+    let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title("Firefox RS")
+        .with_decorations(false)
+        .with_resizable(true)
+        .with_inner_size(PhysicalSize::new(1280, 800))
+        .build(&event_loop)
+        .expect("[fx] não foi possível criar a janela");
+
+    let scale = window.scale_factor();
+    let size = window.inner_size();
+    let width = size.width;
+    let height = size.height;
+
+    let chrome_proxy = proxy.clone();
+    let chrome = WebViewBuilder::new()
+        .with_html(CHROME_HTML)
+        .with_bounds(Rect {
+            position: Position::Physical(PhysicalPosition::new(0, 0)),
+            size: Size::Physical(PhysicalSize::new(width, (CHROME_HEIGHT * scale) as u32)),
+        })
+        .with_ipc_handler(move |req| {
+            let _ = chrome_proxy.send_event(UserEvent::Ui(req.body().clone()));
+        })
+        .build_as_child(&window)
+        .expect("[fx] não foi possível criar a interface");
+
+    let mut browser = Browser {
+        window,
+        chrome,
+        tabs: Vec::new(),
+        active: 0,
+        next_id: 1,
+        width,
+        height,
+        scale,
+        dragging: None,
+        proxy,
+    };
+
+    if let Ok(v) = wry::webview_version() {
+        println!("[fx] motor de renderização: {v}");
+    }
+    println!("[fx] Firefox RS iniciado. Fase 1 — shell + WebView2.");
+
+    browser.add_tab(None);
+
+    event_loop.run(move |event, _target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::UserEvent(event) => match event {
+                UserEvent::Ui(message) => browser.handle_ui(&message),
+                UserEvent::Title { id, title } => {
+                    let mut changed = false;
+                    if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id) {
+                        if tab.title != title {
+                            tab.title = title;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        browser.sync_ui();
+                    }
+                }
+                UserEvent::Loaded { id, url } => {
+                    let mut changed = false;
+                    if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id) {
+                        tab.loading = false;
+                        if !url.is_empty()
+                            && url != "about:blank"
+                            && !url.starts_with("data:")
+                            && !url.starts_with("http://wry.")
+                        {
+                            tab.url = url;
+                        }
+                        changed = true;
+                    }
+                    if changed {
+                        browser.sync_ui();
+                    }
+                }
+            },
+            Event::WindowEvent {
+                event: WindowEvent::Resized(size),
+                ..
+            } => {
+                browser.width = size.width;
+                browser.height = size.height;
+                browser.scale = browser.window.scale_factor();
+                browser.layout();
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control_flow = ControlFlow::Exit,
+            _ => {}
+        }
+    });
+}
