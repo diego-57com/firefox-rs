@@ -62,6 +62,14 @@
 - **Marco:** primeira imagem gerada apenas com o motor Rust (sem WebView2)
 - 27 testes unitários a passar
 
+## 2026-12-22 — Ícones oficiais do Firefox ✅
+
+- Importados 15 SVG de `mozilla/gecko-dev` (MPL-2.0) para `assets/icons/`
+  (logótipo `about-logo.svg`, wordmark e ícones Proton da toolbar)
+- `src/icons.rs` embute-os como `<symbol>` no HTML da UI e da nova aba
+- Aparência verificada por captura da janela
+- Provisório até o autor criar o ícone próprio do Firefox RS
+
 ## GitHub
 
 - Repositório: `https://github.com/diego-57com/firefox-rs`

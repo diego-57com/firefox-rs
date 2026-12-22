@@ -158,102 +158,55 @@
 </style>
 </head>
 <body>
-  <!-- Ícones reutilizáveis (Firefox Proton / Phosphor-like, 16-20px) -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <symbol id="i-close" viewBox="0 0 16 16">
-        <path d="M4.3 3.3 8 7l3.7-3.7 1 1L9 8l3.7 3.7-1 1L8 9l-3.7 3.7-1-1L7 8 3.3 4.3z"/>
-      </symbol>
-      <symbol id="i-plus" viewBox="0 0 16 16">
-        <path d="M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z"/>
-      </symbol>
-      <symbol id="i-back" viewBox="0 0 20 20">
-        <path d="M12.7 3.3 6 10l6.7 6.7.95-.95L7.9 10l5.75-5.75z"/>
-      </symbol>
-      <symbol id="i-forward" viewBox="0 0 20 20">
-        <path d="M7.3 3.3 14 10l-6.7 6.7-.95-.95L12.1 10 6.35 4.25z"/>
-      </symbol>
-      <symbol id="i-reload" viewBox="0 0 20 20">
-        <path d="M16.6 8.4A6.8 6.8 0 1 0 16.4 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        <path d="M16.8 3.9v4.8H12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      </symbol>
-      <symbol id="i-home" viewBox="0 0 20 20">
-        <path d="M10 2.5 2 9.2v8.3h5.5v-5h5v5H18V9.2zM10 4.4l6 4.9V16h-2.5v-5h-7v5H4V9.3z"/>
-      </symbol>
-      <symbol id="i-shield" viewBox="0 0 16 16">
-        <path d="M8 1.3 2.5 3.5v4.2c0 3.3 2.2 6.1 5.5 7 3.3-.9 5.5-3.7 5.5-7V3.5zM8 2.8l4.2 1.6v3.3c0 2.6-1.6 4.8-4.2 5.6-2.6-.8-4.2-3-4.2-5.6V4.4z"/>
-      </symbol>
-      <symbol id="i-lock" viewBox="0 0 16 16">
-        <path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.4 0h3.2V5a1.6 1.6 0 0 0-3.2 0z"/>
-      </symbol>
-      <symbol id="i-star" viewBox="0 0 16 16">
-        <path d="m8 1.8 1.9 4 4.4.6-3.2 3.1.8 4.4L8 11.9l-3.9 2 .8-4.4L1.7 6.4l4.4-.6zM8 3.6 6.7 6.2l-2.9.4 2.1 2-.5 2.9L8 10.4l2.6 1.1-.5-2.9 2.1-2-2.9-.4z"/>
-      </symbol>
-      <symbol id="i-menu" viewBox="0 0 20 20">
-        <path d="M3 5h14v1.6H3zm0 4.2h14v1.6H3zm0 4.2h14V15H3z"/>
-      </symbol>
-      <symbol id="i-min" viewBox="0 0 12 12"><path d="M2 5.4h8v1.2H2z"/></symbol>
-      <symbol id="i-max" viewBox="0 0 12 12"><path d="M2.5 2.5h7v7h-7zm1.2 1.2v4.6h4.6V3.7z"/></symbol>
-      <symbol id="i-fox" viewBox="0 0 24 24">
-        <path fill="url(#fox-grad)" d="M21.5 4.2c-1.8 1.2-4 1.4-5.3 1.6L14 2.5c-1.4 1-3.2 2.5-4.4 4.4C6.5 6.7 4.2 6 2.5 6.3c1.5 1.4 2.4 3.3 2.6 5.5-1.1 3.3.5 7.2 3.6 9.2 2.6 1.7 6 1.5 8.6-.3 3-2 4.3-5.8 3.5-9.2 1-2.2 1.5-4.7 1.4-7.2z"/>
-        <path fill="#ffd567" d="M14 2.5 12.2 7l3.9-.2c-1.3-.2-3.5-.4-5.3-1.6L14 2.5z"/>
-        <path fill="#fff" opacity=".92" d="M14.6 13.4c-.3 2-1.7 3.3-3.4 3.7 2.2.5 4.7-.4 5.9-2.4l-2.5-1.3z"/>
-      </symbol>
-      <linearGradient id="fox-grad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#ffbd4f"/>
-        <stop offset=".45" stop-color="#ff7139"/>
-        <stop offset="1" stop-color="#e0345b"/>
-      </linearGradient>
-    </defs>
-  </svg>
+  <!--ICONS-->
 
   <div id="titlebar">
     <div id="tabstrip" data-drag></div>
     <button class="tab-btn" id="newtab" data-cmd="new-tab" title="Novo separador (Ctrl+T)">
-      <svg><use href="#i-plus"/></svg>
+      <svg><use href="#fx-plus"/></svg>
     </button>
     <div class="spacer" data-drag></div>
     <div class="wincontrols">
-      <button data-cmd="minimize" title="Minimizar"><svg><use href="#i-min"/></svg></button>
-      <button data-cmd="maximize" title="Maximizar"><svg><use href="#i-max"/></svg></button>
-      <button id="btn-close" data-cmd="close" title="Fechar"><svg><use href="#i-close"/></svg></button>
+      <button data-cmd="minimize" title="Minimizar"><svg><use href="#fx-minus"/></svg></button>
+      <button data-cmd="maximize" title="Maximizar"><svg viewBox="0 0 12 12"><path d="M2.5 2.5h7v7h-7zm1.2 1.2v4.6h4.6V3.7z"/></svg></button>
+      <button id="btn-close" data-cmd="close" title="Fechar"><svg><use href="#fx-close"/></svg></button>
     </div>
   </div>
 
   <div id="toolbar">
     <button class="nav-btn" id="back" data-cmd="back" title="Voltar">
-      <svg><use href="#i-back"/></svg>
+      <svg><use href="#fx-back"/></svg>
     </button>
     <button class="nav-btn" id="forward" data-cmd="forward" title="Avançar">
-      <svg><use href="#i-forward"/></svg>
+      <svg><use href="#fx-forward"/></svg>
     </button>
     <button class="nav-btn" id="reload" data-cmd="reload" title="Recarregar (Ctrl+R)">
-      <svg><use href="#i-reload"/></svg>
+      <svg><use href="#fx-reload"/></svg>
     </button>
     <button class="nav-btn" id="home" data-cmd="home" title="Página inicial">
-      <svg><use href="#i-home"/></svg>
+      <svg><use href="#fx-home"/></svg>
     </button>
 
     <form id="address-form" autocomplete="off">
-      <span id="identity"><svg><use href="#i-shield"/></svg></span>
+      <span id="identity"><svg><use href="#fx-shield"/></svg></span>
       <input id="address" type="text" spellcheck="false"
              placeholder="Pesquisar ou introduzir um endereço">
       <button type="button" id="star" title="Marcar este site">
-        <svg><use href="#i-star"/></svg>
+        <svg><use href="#fx-bookmark-hollow"/></svg>
       </button>
     </form>
 
     <button class="nav-btn" id="menu-btn" title="Menu do Firefox">
-      <svg><use href="#i-menu"/></svg>
+      <svg><use href="#fx-menu"/></svg>
     </button>
   </div>
 
   <div id="menu">
-    <button data-cmd="new-tab"><svg><use href="#i-plus"/></svg> Novo separador</button>
-    <button data-cmd="home"><svg><use href="#i-home"/></svg> Página inicial</button>
-    <button data-cmd="reload"><svg><use href="#i-reload"/></svg> Recarregar</button>
+    <button data-cmd="new-tab"><svg><use href="#fx-plus"/></svg> Novo separador</button>
+    <button data-cmd="home"><svg><use href="#fx-home"/></svg> Página inicial</button>
+    <button data-cmd="reload"><svg><use href="#fx-reload"/></svg> Recarregar</button>
     <div class="sep"></div>
-    <button data-cmd="focus-address"><svg><use href="#i-shield"/></svg> Focar barra de endereço</button>
+    <button data-cmd="focus-address"><svg><use href="#fx-shield"/></svg> Focar barra de endereço</button>
     <div class="hint">Firefox RS · Fase 2 em curso</div>
   </div>
 
@@ -304,9 +257,9 @@
       var fav = document.createElement('span');
       fav.className = 'favicon';
       if (tab.url === 'home:') {
-        fav.innerHTML = icon('i-fox');
+        fav.innerHTML = icon('fx-fox');
       } else {
-        fav.innerHTML = icon('i-shield');
+        fav.innerHTML = icon('fx-shield');
         fav.firstChild.style.color = '#8f8d99';
       }
 
@@ -332,7 +285,7 @@
       address.placeholder = state.url === 'home:'
         ? 'Pesquisar ou introduzir um endereço' : shown;
     }
-    identity.innerHTML = icon(state.url && state.url.startsWith('https://') ? 'i-lock' : 'i-shield');
+    identity.innerHTML = icon('fx-shield');
     document.getElementById('back').disabled = !state.canBack;
     document.getElementById('forward').disabled = !state.canForward;
     var reload = document.getElementById('reload');

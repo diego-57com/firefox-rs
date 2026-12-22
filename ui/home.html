@@ -33,7 +33,6 @@
   }
   #search:focus-within { border-color: var(--accent); background: #23222b; }
   #search .fox { width: 28px; height: 28px; flex: 0 0 28px; }
-  #search .fox svg { width: 28px; height: 28px; }
   #q {
     flex: 1; background: none; border: 0; outline: 0;
     color: var(--text); font: inherit; user-select: text;
@@ -74,26 +73,12 @@
 <body>
   <div class="wrap">
     <form id="search" autocomplete="off">
-      <span class="fox" aria-hidden="true">
-        <svg viewBox="0 0 24 24">
-          <defs>
-            <linearGradient id="fox" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#ffbd4f"/>
-              <stop offset=".45" stop-color="#ff7139"/>
-              <stop offset="1" stop-color="#e0345b"/>
-            </linearGradient>
-          </defs>
-          <path fill="url(#fox)" d="M21.5 4.2c-1.8 1.2-4 1.4-5.3 1.6L14 2.5c-1.4 1-3.2 2.5-4.4 4.4C6.5 6.7 4.2 6 2.5 6.3c1.5 1.4 2.4 3.3 2.6 5.5-1.1 3.3.5 7.2 3.6 9.2 2.6 1.7 6 1.5 8.6-.3 3-2 4.3-5.8 3.5-9.2 1-2.2 1.5-4.7 1.4-7.2z"/>
-          <path fill="#ffd567" d="M14 2.5 12.2 7l3.9-.2c-1.3-.2-3.5-.4-5.3-1.6L14 2.5z"/>
-          <path fill="#fff" opacity=".92" d="M14.6 13.4c-.3 2-1.7 3.3-3.4 3.7 2.2.5 4.7-.4 5.9-2.4l-2.5-1.3z"/>
-        </svg>
-      </span>
+      <svg class="fox" aria-hidden="true"><use href="#fx-fox"/></svg>
       <input id="q" type="text" autofocus spellcheck="false"
              placeholder="Pesquisar ou introduzir um endereço">
-      <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M8.5 2.5a6 6 0 1 0 3.7 10.7l4.05 4.05 1.05-1.05-4.05-4.05A6 6 0 0 0 8.5 2.5zm0 1.6a4.4 4.4 0 1 1 0 8.8 4.4 4.4 0 0 1 0-8.8z"/>
-      </svg>
+      <svg class="search-icon" aria-hidden="true"><use href="#fx-search"/></svg>
     </form>
+    <!--ICONS-->
 
     <h2>Atalhos</h2>
     <div class="tiles">

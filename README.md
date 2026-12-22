@@ -114,6 +114,14 @@ substituído nas fases seguintes.
 - [Roteiro (fases)](docs/ROADMAP.md)
 - [Arquitetura alvo](docs/ARQUITETURA.md)
 
+## Ícones
+
+Os ícones em `assets/icons/` são os **oficiais do Firefox**, obtidos de
+`mozilla/gecko-dev` (MPL-2.0, ver `assets/icons/LICENSE.md`) e usados
+**provisoriamente** até existir um ícone próprio do Firefox RS.
+São embutidos no HTML via `src/icons.rs`.
+
 ## Licença
 
-Código próprio. Dependências: MIT/Apache-2.0 (`tao`, `wry`, `serde_json`).
+Código próprio. Dependências: MIT/Apache-2.0 (`tao`, `wry`, `serde_json`, `png`).
+Ícones oficiais Mozilla: MPL-2.0 (`assets/icons/LICENSE.md`).

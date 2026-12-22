@@ -18,10 +18,25 @@ use wry::{
 };
 
 mod engine;
+mod icons;
+
+use std::sync::OnceLock;
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
 const HOME_HTML: &str = include_str!("../ui/home.html");
 const HOME_URL: &str = "home:";
+
+/// HTML da interface com os ícones oficiais do Firefox embutidos.
+fn chrome_html() -> &'static str {
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| CHROME_HTML.replace("<!--ICONS-->", &icons::definitions()))
+}
+
+/// Página de nova aba com o logótipo oficial do Firefox embutido.
+fn home_html() -> &'static str {
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| HOME_HTML.replace("<!--ICONS-->", &icons::definitions()))
+}
 
 /// Altura da barra de interface (tabs + toolbar) em pixels lógicos.
 const CHROME_HEIGHT: f64 = 88.0;
@@ -183,7 +198,7 @@ impl Browser {
 
         let built = match url {
             Some(u) => builder.with_url(u.to_string()).build_as_child(&self.window),
-            None => builder.with_html(HOME_HTML).build_as_child(&self.window),
+            None => builder.with_html(home_html()).build_as_child(&self.window),
         };
 
         match built {
@@ -234,7 +249,7 @@ impl Browser {
         let url = engine::normalize_url(target);
         let i = self.active;
         let result = if url == HOME_URL {
-            self.tabs[i].view.load_html(HOME_HTML)
+            self.tabs[i].view.load_html(home_html())
         } else {
             self.tabs[i].view.load_url(&url)
         };
@@ -433,7 +448,7 @@ fn main() {
 
     let chrome_proxy = proxy.clone();
     let chrome = WebViewBuilder::new()
-        .with_html(CHROME_HTML)
+        .with_html(chrome_html())
         .with_bounds(Rect {
             position: Position::Physical(PhysicalPosition::new(0, 0)),
             size: Size::Physical(PhysicalSize::new(width, (CHROME_HEIGHT * scale) as u32)),
