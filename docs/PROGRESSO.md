@@ -44,8 +44,24 @@
 - Comando `firefox-rs --dump-css <ficheiro>`
 - 16 testes unitários a passar, build sem warnings
 
+## 2026-12-22 — Fase 3 concluída (base) + Fase 4 iniciada ✅
+
+- `style.rs`: combinadores (` `, `>`, `+`), especificidade, herança
+  - bugs corrigidos: `;` dentro de strings/funções, `]` em `[attr]`
+- `layout.rs`: box model (`margin`, `border`, `padding`), unidades
+  `px`/`%`/`em`/`rem`, fluxo em bloco, `display: none`, quebra de texto
+- Comando `firefox-rs --dump-layout <html> <css>`
+- 24 testes unitários a passar
+
+## GitHub
+
+- Repositório criado: `https://github.com/diego-57com/firefox-rs`
+- Commit inicial feito localmente; push bloqueado porque o PAT fornecido
+  não tem permissão `Contents: Read and write` (403 da API)
+
 ## Próximos passos
 
-- Fase 2: mais tree construction (tabelas, formulários), html5lib-tests
-- Fase 3: combinadores (` descendant`, `>`, `+`), `@media`, herança
-- Fase 4: layout (box model, fluxo, flexbox)
+- Fazer push assim que o PAT tiver `Contents: Read and write`
+- Fase 2: mais tree construction, html5lib-tests
+- Fase 4: flexbox, inline layout completo, margin collapse
+- Fase 5: display list + pintura

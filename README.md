@@ -32,12 +32,18 @@ reescrevê-lo em Rust (o projeto Servo ficou pelo caminho). Portanto:
 - Estrutura implícita `html`/`head`/`body`, serialização de volta a HTML
 - Utilitário: `firefox-rs --dump-html ficheiro.html`
 
-**Fase 3 — CSS + cascata (início):**
+**Fase 3 — CSS + cascata:**
 - Parser de regras, declarações, strings, funções e at-rules
-- Seletores compostos (`tag`, `.classe`, `#id`, `[attr=valor]`) e especificidade
-- Cascata básica ordenada por especificidade
+- Seletores compostos e combinadores (` `, `>`, `+`), especificidade
+- Cascata e herança de propriedades
 - Utilitário: `firefox-rs --dump-css ficheiro.css`
-- 16 testes unitários no total
+
+**Fase 4 — Layout (início):**
+- Box model (margin, border, padding), unidades `px`/`%`/`em`/`rem`
+- Fluxo em bloco, `display: none`, quebra simples de linhas de texto
+- Integração DOM + CSS → árvore de caixas com coordenadas
+- Utilitário: `firefox-rs --dump-layout ficheiro.html ficheiro.css`
+- 24 testes unitários no total
 
 ## Estrutura
 
@@ -49,7 +55,8 @@ firefox-rs/
 │   ├── engine.rs            # normalização de URLs + módulos do motor
 │   └── engine/
 │       ├── parser.rs        # Fase 2: tokenizer + árvore DOM
-│       └── style.rs         # Fase 3: parser CSS + cascata
+│       ├── style.rs         # Fase 3: parser CSS + cascata
+│       └── layout.rs        # Fase 4: box model + fluxo
 ├── ui/
 │   ├── chrome.html          # barra de interface (HTML/CSS/JS)
 │   └── home.html            # página de nova aba

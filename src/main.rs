@@ -374,6 +374,19 @@ fn main() {
                 }
                 Err(e) => eprintln!("[fx] não foi possível ler {}: {e}", args[2]),
             },
+            "--dump-layout" if args.len() >= 4 => {
+                match (std::fs::read_to_string(&args[2]), std::fs::read_to_string(&args[3])) {
+                    (Ok(html), Ok(css)) => {
+                        let doc = engine::parser::parse(&html);
+                        let sheet = engine::style::parse(&css);
+                        let tree = engine::layout::layout(&doc, &sheet, 1280.0);
+                        let mut out = String::new();
+                        tree.dump(0, &mut out);
+                        print!("{out}");
+                    }
+                    (Err(e), _) | (_, Err(e)) => eprintln!("[fx] erro: {e}"),
+                }
+            }
             _ => {}
         }
         if args[1].starts_with("--dump-") {

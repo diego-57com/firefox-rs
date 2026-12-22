@@ -90,12 +90,8 @@ pub mod parser;
 /// Parser CSS, seletores e cascata (Fase 3).
 pub mod style;
 
-/// Layout: converte a árvore de estilos numa árvore de caixas com posições.
-#[allow(dead_code)]
-pub mod layout {
-    /// TODO(Fase 4): box model, fluxo normal, flexbox, grid e texto.
-    pub fn layout(_tree: &crate::engine::parser::Node) {}
-}
+/// Layout: converte DOM + estilos numa árvore de caixas com posições.
+pub mod layout;
 
 /// Runtime de JavaScript.
 #[allow(dead_code)]
