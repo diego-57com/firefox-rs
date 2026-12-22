@@ -9,3 +9,4 @@ publish = false
 tao = "0.38"
 wry = "0.58"
 serde_json = "1"
+png = "0.17"

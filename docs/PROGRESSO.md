@@ -53,15 +53,23 @@
 - Comando `firefox-rs --dump-layout <html> <css>`
 - 24 testes unitários a passar
 
+## 2026-12-22 — Fase 5 (início): display list + PNG ✅
+
+- `LayoutBox` passa a transportar estilos computados e texto
+- `src/engine/paint.rs`: display list (fundos, bordas, blocos de texto),
+  cores CSS, rasterização RGBA com alpha compositing, exportação PNG
+- Comando `firefox-rs --render <html> <css> <png>`
+- **Marco:** primeira imagem gerada apenas com o motor Rust (sem WebView2)
+- 27 testes unitários a passar
+
 ## GitHub
 
-- Repositório criado: `https://github.com/diego-57com/firefox-rs`
-- Commit inicial feito localmente; push bloqueado porque o PAT fornecido
-  não tem permissão `Contents: Read and write` (403 da API)
+- Repositório: `https://github.com/diego-57com/firefox-rs`
+- Permissão `Contents: Read and write` corrigida; push funcionando
 
 ## Próximos passos
 
-- Fazer push assim que o PAT tiver `Contents: Read and write`
 - Fase 2: mais tree construction, html5lib-tests
 - Fase 4: flexbox, inline layout completo, margin collapse
-- Fase 5: display list + pintura
+- Fase 5: fontes reais (glyph rasterization), compositor
+- Fase 6: motor JavaScript + bindings DOM

@@ -43,7 +43,14 @@ reescrevê-lo em Rust (o projeto Servo ficou pelo caminho). Portanto:
 - Fluxo em bloco, `display: none`, quebra simples de linhas de texto
 - Integração DOM + CSS → árvore de caixas com coordenadas
 - Utilitário: `firefox-rs --dump-layout ficheiro.html ficheiro.css`
-- 24 testes unitários no total
+
+**Fase 5 — Pintura (início):**
+- Display list + rasterizador software RGBA + exportação PNG (`png` crate)
+- Cores CSS (`#rgb`, `#rrggbb`, `rgb()`, `rgba()`, nomes), fundos, bordas
+- Texto como wireframe tipográfico (glyph blocks, até integração de fontes)
+- **Primeira renderização 100% Rust, sem WebView2:**
+  `firefox-rs --render ficheiro.html ficheiro.css saida.png`
+- 27 testes unitários no total
 
 ## Estrutura
 
@@ -56,7 +63,8 @@ firefox-rs/
 │   └── engine/
 │       ├── parser.rs        # Fase 2: tokenizer + árvore DOM
 │       ├── style.rs         # Fase 3: parser CSS + cascata
-│       └── layout.rs        # Fase 4: box model + fluxo
+│       ├── layout.rs        # Fase 4: box model + fluxo
+│       └── paint.rs         # Fase 5: display list + PNG
 ├── ui/
 │   ├── chrome.html          # barra de interface (HTML/CSS/JS)
 │   └── home.html            # página de nova aba

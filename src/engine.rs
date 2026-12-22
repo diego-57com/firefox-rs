@@ -93,10 +93,13 @@ pub mod style;
 /// Layout: converte DOM + estilos numa árvore de caixas com posições.
 pub mod layout;
 
+/// Display list + rasterizador software (Fase 5).
+pub mod paint;
+
 /// Runtime de JavaScript.
 #[allow(dead_code)]
 pub mod script {
-    /// TODO(Fase 5): integrar um motor JS (por exemplo Boa ou deno_core)
+    /// TODO(Fase 6): integrar um motor JS (por exemplo Boa ou deno_core)
     /// e expor a binding DOM.
     pub fn evaluate(_source: &str) {}
 }

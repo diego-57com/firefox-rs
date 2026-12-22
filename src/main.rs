@@ -374,6 +374,27 @@ fn main() {
                 }
                 Err(e) => eprintln!("[fx] não foi possível ler {}: {e}", args[2]),
             },
+            "--render" if args.len() >= 5 => {
+                match (
+                    std::fs::read_to_string(&args[2]),
+                    std::fs::read_to_string(&args[3]),
+                ) {
+                    (Ok(html), Ok(css)) => {
+                        let doc = engine::parser::parse(&html);
+                        let sheet = engine::style::parse(&css);
+                        let tree = engine::layout::layout(&doc, &sheet, 960.0);
+                        let list = engine::paint::display_list(&tree);
+                        let w = 960usize;
+                        let h = (tree.height.ceil().max(200.0) as usize).min(4000);
+                        let px = engine::paint::rasterize(&list, w, h, [28, 27, 34, 255]);
+                        match engine::paint::save_png(&args[4], w as u32, h as u32, &px) {
+                            Ok(()) => println!("[fx] guardado {} ({}x{}, {} comandos)", args[4], w, h, list.len()),
+                            Err(e) => eprintln!("[fx] erro ao guardar PNG: {e}"),
+                        }
+                    }
+                    (Err(e), _) | (_, Err(e)) => eprintln!("[fx] erro: {e}"),
+                }
+            }
             "--dump-layout" if args.len() >= 4 => {
                 match (std::fs::read_to_string(&args[2]), std::fs::read_to_string(&args[3])) {
                     (Ok(html), Ok(css)) => {
@@ -389,7 +410,7 @@ fn main() {
             }
             _ => {}
         }
-        if args[1].starts_with("--dump-") {
+        if args[1].starts_with("--dump-") || args[1] == "--render" {
             return;
         }
     }

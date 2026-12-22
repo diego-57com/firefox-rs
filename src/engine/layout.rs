@@ -22,6 +22,8 @@ pub struct LayoutBox {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    pub style: StyleMap,
+    pub text: Option<String>,
     pub children: Vec<LayoutBox>,
 }
 
@@ -180,6 +182,8 @@ pub fn layout<'a>(doc: &'a Node, sheet: &'a Stylesheet, viewport_width: f32) -> 
             y: 0.0,
             width: viewport_width,
             height: 0.0,
+            style: StyleMap::new(),
+            text: None,
             children: Vec::new(),
         })
 }
@@ -191,6 +195,7 @@ fn push_text_lines(
     max_width: f32,
     font_size: f32,
     line_height: f32,
+    style: &StyleMap,
     out: &mut Vec<LayoutBox>,
 ) {
     let mut line = String::new();
@@ -204,6 +209,8 @@ fn push_text_lines(
                 y: *y,
                 width: line_w,
                 height: line_height,
+                style: style.clone(),
+                text: Some(line.clone()),
                 children: Vec::new(),
             });
             *y += line_height;
@@ -224,6 +231,8 @@ fn push_text_lines(
             y: *y,
             width: line_w,
             height: line_height,
+            style: style.clone(),
+            text: Some(line.clone()),
             children: Vec::new(),
         });
         *y += line_height;
@@ -265,6 +274,8 @@ fn layout_node<'a>(
                 y,
                 width: available_width,
                 height: cursor - y,
+                style: StyleMap::new(),
+                text: None,
                 children: boxes,
             })
         }
@@ -287,6 +298,7 @@ fn layout_node<'a>(
                 available_width,
                 font,
                 line_height,
+                parent_style,
                 &mut lines,
             );
             if lines.len() == 1 {
@@ -298,6 +310,8 @@ fn layout_node<'a>(
                     y,
                     width: available_width,
                     height: cursor - y,
+                    style: parent_style.clone(),
+                    text: None,
                     children: lines,
                 })
             }
@@ -378,6 +392,8 @@ fn layout_node<'a>(
                 y: outer_y,
                 width: total_width,
                 height: total_height,
+                style,
+                text: None,
                 children: child_boxes,
             })
         }
