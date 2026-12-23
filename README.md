@@ -8,17 +8,17 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 
 | Subsistema | Cobertura aproximada |
 |---|---|
-| Shell / UI (aparência Firefox Proton) | ~35% |
-| WebExtensions (APIs e eventos) | ~15% |
+| Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
+| WebExtensions (APIs, eventos, `webRequest`, `scripting`) | ~22% |
 | Gecko: HTML/DOM | ~15% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
 | Gecko: JavaScript | 0% (provisório via WebView2) |
-| Gecko: Rede / cache / cookies | 0% (provisório via WebView2) |
+| Gecko: Rede / cache / cookies (HTTP HTTPS, cache, CookieJar) | ~8% |
 | Gecko: compositor / GPU / a11y | 0% (provisório via WebView2) |
-| **Total do Firefox completo** | **~13%** |
-| **Browser utilizável hoje (com WebView2)** | **~38%** |
+| **Total do Firefox completo** | **~16%** |
+| **Browser utilizável hoje (com WebView2)** | **~42%** |
 
 ## O que já funciona
 
@@ -62,7 +62,8 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - `PresShell`: coordena DOM → cascata → `FrameTree` (Reflow) → `DisplayList` → PNG
 - Reflow incremental, flexbox, fluxo inline, `FontBook`
 - `ResourceLoader` (memória e ficheiros locais), base para rede/cache
-- 45 testes no workspace (`cargo test --workspace`)
+- `net`: HTTP/HTTPS (`ureq`), cache HTTP, `CookieJar`, `NetworkLoader`
+- 47 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
@@ -108,6 +109,8 @@ em Rust:
 - APIs: `runtime`, `tabs`, `storage.local`, `action`/`browserAction`, `i18n`, `permissions`
 - Eventos: `tabs.onCreated/onRemoved/onUpdated/onActivated`, `runtime.onInstalled/onMessage`, `webNavigation.onCommitted/onCompleted`
 - Storage persistente por extensão em `%LOCALAPPDATA%\FirefoxRS\extensions\<id>\storage.json`
+- `webRequest.onBeforeRequest/onCompleted` + bloqueio/redirecionamento declarativo
+- `scripting.executeScript` / `insertCSS`
 - Painel "Extensões e temas" no menu (listar, ativar/desativar, carregar pasta)
 - Carregamento por CLI: `firefox-rs.exe --load-extension <pasta>`
 - Extensão de exemplo funcional: `examples/hello-ext/`

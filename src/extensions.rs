@@ -150,11 +150,11 @@ pub fn load_unpacked(path: &Path) -> Result<Extension, String> {
 }
 
 /// Lê um ficheiro da extensão, recusando sair da pasta da extensão.
-pub fn read_extension_file(ext: &Extension, rel: &str) -> Option<String> {
+pub fn read_extension_file(root_dir: &Path, rel: &str) -> Option<String> {
     let cleaned = rel.trim_start_matches('/').replace('\\', "/");
-    let path = ext.path.join(&cleaned);
+    let path = root_dir.join(&cleaned);
     let canonical = std::fs::canonicalize(&path).ok()?;
-    let root = std::fs::canonicalize(&ext.path).ok()?;
+    let root = std::fs::canonicalize(root_dir).ok()?;
     if !canonical.starts_with(&root) {
         return None;
     }
@@ -166,14 +166,14 @@ pub fn background_html(ext: &Extension) -> String {
     let shim = shim_js(&ext.id, &ext.manifest.raw.to_string());
     let mut body = String::new();
     for script in &ext.manifest.background_scripts {
-        if let Some(code) = read_extension_file(ext, script) {
+        if let Some(code) = read_extension_file(&ext.path, script) {
             body.push_str("<script>\n");
             body.push_str(&code);
             body.push_str("\n</script>\n");
         }
     }
     if let Some(page) = &ext.manifest.background_page {
-        if let Some(html) = read_extension_file(ext, page) {
+        if let Some(html) = read_extension_file(&ext.path, page) {
             return html.replace("</head>", &format!("<script>{shim}</script></head>"));
         }
     }
@@ -192,7 +192,7 @@ pub fn content_script_init(ext: &Extension) -> Option<String> {
     code.push_str(&shim);
     for decl in &ext.manifest.content_scripts {
         for js in &decl.js {
-            if let Some(src) = read_extension_file(ext, js) {
+            if let Some(src) = read_extension_file(&ext.path, js) {
                 code.push_str(&src);
                 code.push('\n');
             }
@@ -294,6 +294,18 @@ pub fn shim_js(ext_id: &str, manifest_json: &str) -> String {
       onCommitted: eventObj('webNavigation.onCommitted'),
       onCompleted: eventObj('webNavigation.onCompleted')
     }},
+    webRequest: {{
+      onBeforeRequest: eventObj('webRequest.onBeforeRequest'),
+      onBeforeSendHeaders: eventObj('webRequest.onBeforeSendHeaders'),
+      onCompleted: eventObj('webRequest.onCompleted'),
+      onErrorOccurred: eventObj('webRequest.onErrorOccurred'),
+      addBlockingRule: function (p) {{ return call('webRequest.addBlockingRule', p); }},
+      removeBlockingRules: function () {{ return call('webRequest.removeBlockingRules', {{}}); }}
+    }},
+    scripting: {{
+      executeScript: function (p) {{ return call('scripting.executeScript', p); }},
+      insertCSS: function (p) {{ return call('scripting.insertCSS', p); }}
+    }},
     i18n: {{
       getMessage: function (key) {{ return call('i18n.getMessage', {{ key: key }}); }}
     }},
@@ -306,6 +318,53 @@ pub fn shim_js(ext_id: &str, manifest_json: &str) -> String {
 }})();
 "#
     )
+}
+
+/// Regra de bloqueio/redirecionamento de `webRequest`.
+#[derive(Debug, Clone)]
+pub struct WebRequestRule {
+    pub ext_id: String,
+    pub patterns: Vec<String>,
+    pub action: RuleAction,
+}
+
+#[derive(Debug, Clone)]
+pub enum RuleAction {
+    Cancel,
+    Redirect(String),
+}
+
+/// Matching de padrões WebExtensions (`*` como wildcard), incluindo `<all_urls>`.
+pub fn matches_url_patterns(patterns: &[String], url: &str) -> bool {
+    fn match_glob(pattern: &str, text: &str) -> bool {
+        let p: Vec<char> = pattern.chars().collect();
+        let t: Vec<char> = text.chars().collect();
+        let (mut pi, mut ti, mut star, mut match_idx) = (0usize, 0usize, None, 0usize);
+        while ti < t.len() {
+            if pi < p.len() && (p[pi] == '*' || p[pi] == t[ti]) {
+                if p[pi] == '*' {
+                    star = Some(pi);
+                    match_idx = ti;
+                }
+                pi += 1;
+                ti += 1;
+            } else if let Some(s) = star {
+                pi = s + 1;
+                match_idx += 1;
+                ti = match_idx;
+            } else {
+                return false;
+            }
+        }
+        while pi < p.len() && p[pi] == '*' {
+            pi += 1;
+        }
+        pi == p.len()
+    }
+
+    patterns.iter().any(|p| {
+        p == "<all_urls>" || match_glob(p, url)
+    })
 }
 
 /// Caminho do ficheiro de storage persistente de uma extensão.
@@ -378,12 +437,21 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal() {
-        let (dir, ext) = temp_ext(
+        let (dir, _ext) = temp_ext(
             r#"{"manifest_version":3,"name":"X","version":"1"}"#,
             &[("../fora.txt", "segredo")],
         );
-        assert!(read_extension_file(&ext, "../fora.txt").is_none());
+        assert!(read_extension_file(dir.path(), "../fora.txt").is_none());
         assert!(dir.path().exists());
+    }
+
+    #[test]
+    fn web_request_pattern_matching() {
+        let patterns = vec!["*://*.ads.example/*".to_string(), "https://tracker.net/*".to_string()];
+        assert!(matches_url_patterns(&patterns, "https://cdn.ads.example/banner.js"));
+        assert!(matches_url_patterns(&patterns, "https://tracker.net/pixel.gif"));
+        assert!(!matches_url_patterns(&patterns, "https://example.com/"));
+        assert!(matches_url_patterns(&["<all_urls>".to_string()], "https://anything.org/"));
     }
 
     #[test]

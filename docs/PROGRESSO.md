@@ -115,11 +115,24 @@
 - 45 testes no workspace, zero warnings
 - Percentagem do Firefox completo: ~10% → ~13%
 
+## 2026-12-23 — Rede Gecko + `webRequest`/`scripting` + fidelidade Proton ✅
+
+- `gecko/src/net.rs`: `NetworkLoader` HTTP/HTTPS (`ureq`), cache HTTP com TTL,
+  `CookieJar` (`Set-Cookie`, domínio/caminho/Max-Age), `Resource` com headers
+  e teste real com servidor TCP local
+- `src/extensions.rs` + `main.rs`: `webRequest.onBeforeRequest/onCompleted/
+  onErrorOccurred`, regras declarativas de bloqueio/redirecionamento com
+  wildcard (`*`, `<all_urls>`), `scripting.executeScript` e `insertCSS`
+- Tokens oficiais Proton (`browser-colors.css`, MPL-2.0) aplicados à UI,
+  aproximando o separador ativo, painéis, urlbar e acento ao Firefox real
+- 47 testes no workspace, zero warnings
+- Percentagem do Firefox completo: ~13% → ~16%
+
 ## Próximos passos
 
 - `gecko`: grid, tabelas, `position`, JS (SpiderMonkey-equivalente)
-- `gecko/net`: HTTP, cache, cookies, CORS
-- `webRequest` (bloqueio/redirecionamento, base do uBlock Origin)
+- `gecko/net`: HTTP/2, cache em disco, CORS, HSTS
+- Extensões: `contextMenus`, `downloads`, `notifications`, XPI (zip)
 - `contextMenus`, `notifications`, `downloads`, `scripting`, XPI/zip
 - Fase 2: mais tree construction, html5lib-tests
 - Fase 4: flexbox, inline layout completo, margin collapse

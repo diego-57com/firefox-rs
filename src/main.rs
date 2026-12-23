@@ -88,6 +88,7 @@ struct Tab {
 
 struct ExtensionRuntime {
     id: String,
+    path: PathBuf,
     manifest: extensions::Manifest,
     enabled: bool,
     view: WebView,
@@ -110,6 +111,7 @@ struct Browser {
     proxy: EventLoopProxy<UserEvent>,
     data_dir: PathBuf,
     extensions: Vec<ExtensionRuntime>,
+    web_request_rules: Vec<extensions::WebRequestRule>,
     content_init: String,
 }
 
@@ -302,6 +304,7 @@ impl Browser {
         );
         self.extensions.push(ExtensionRuntime {
             id: ext.id.clone(),
+            path: ext.path.clone(),
             manifest: ext.manifest,
             enabled: true,
             view,
@@ -496,6 +499,69 @@ impl Browser {
                 Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
                 self.sync_ui();
             }
+            "webRequest.addBlockingRule" => {
+                let urls: Vec<String> = match &args["urls"] {
+                    Value::String(s) => vec![s.clone()],
+                    Value::Array(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+                    _ => Vec::new(),
+                };
+                let action = if let Some(redir) = args["redirectUrl"].as_str() {
+                    extensions::RuleAction::Redirect(redir.to_string())
+                } else {
+                    extensions::RuleAction::Cancel
+                };
+                self.web_request_rules.push(extensions::WebRequestRule {
+                    ext_id: source_id,
+                    patterns: urls,
+                    action,
+                });
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
+            }
+            "webRequest.removeBlockingRules" => {
+                self.web_request_rules.retain(|r| r.ext_id != source_id);
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
+            }
+            "scripting.executeScript" => {
+                let mut count = 0;
+                for file in args["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if let Some(ext) = self.extensions.iter().find(|e| e.id == source_id) {
+                        if let Some(code) = extensions::read_extension_file(&ext.path, file) {
+                            if let Some(tab) = self.tabs.get(self.active) {
+                                let _ = tab.view.evaluate_script(&code);
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+                if let Some(code) = args["func"].as_str() {
+                    if let Some(tab) = self.tabs.get(self.active) {
+                        let _ = tab.view.evaluate_script(code);
+                        count += 1;
+                    }
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(count), None);
+            }
+            "scripting.insertCSS" => {
+                let mut css = args["css"].as_str().unwrap_or("").to_string();
+                for file in args["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if let Some(ext) = self.extensions.iter().find(|e| e.id == source_id) {
+                        if let Some(code) = extensions::read_extension_file(&ext.path, file) {
+                            css.push_str(&code);
+                            css.push('\n');
+                        }
+                    }
+                }
+                if !css.is_empty() {
+                    let js = format!(
+                        "(function(){{var s=document.createElement('style');s.textContent={};document.head.appendChild(s);}})();",
+                        json!(css)
+                    );
+                    if let Some(tab) = self.tabs.get(self.active) {
+                        let _ = tab.view.evaluate_script(&js);
+                    }
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
+            }
             "i18n.getMessage" => {
                 let key = args["key"].as_str().unwrap_or("");
                 Self::reply_ext(&self.extensions[idx].view, &call_id, json!(key), None);
@@ -595,8 +661,35 @@ impl Browser {
     }
 
     fn navigate(&mut self, target: &str) {
-        let url = engine::normalize_url(target);
+        let mut url = engine::normalize_url(target);
         let i = self.active;
+        let tab_id = self.tabs[i].id;
+
+        // webRequest.onBeforeRequest (bloqueio/redirecionamento declarativo).
+        for rule in &self.web_request_rules {
+            if extensions::matches_url_patterns(&rule.patterns, &url) {
+                match &rule.action {
+                    extensions::RuleAction::Cancel => {
+                        println!("[fx-ext] webRequest bloqueou: {url}");
+                        self.notify_extensions(
+                            "webRequest.onErrorOccurred",
+                            json!({ "tabId": tab_id, "url": url, "error": "NS_ERROR_BLOCKED_BY_EXTENSION" }),
+                        );
+                        return;
+                    }
+                    extensions::RuleAction::Redirect(to) => {
+                        println!("[fx-ext] webRequest redirecionou: {url} -> {to}");
+                        url = to.clone();
+                        break;
+                    }
+                }
+            }
+        }
+        self.notify_extensions(
+            "webRequest.onBeforeRequest",
+            json!({ "tabId": tab_id, "url": url, "type": "main_frame", "frameId": 0 }),
+        );
+
         let result = if url == HOME_URL {
             self.tabs[i].view.load_html(home_html())
         } else {
@@ -621,6 +714,10 @@ impl Browser {
                 self.notify_extensions(
                     "webNavigation.onCommitted",
                     json!({ "tabId": info["id"], "url": url, "frameId": 0 }),
+                );
+                self.notify_extensions(
+                    "webRequest.onCompleted",
+                    json!({ "tabId": info["id"], "url": url, "statusCode": 200 }),
                 );
             }
             Err(e) => eprintln!("[fx] navegação falhou: {e}"),
@@ -712,6 +809,9 @@ impl Browser {
                     if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == id) {
                         ext.enabled = !ext.enabled;
                         let _ = ext.view.set_visible(false);
+                        if !ext.enabled {
+                            self.web_request_rules.retain(|r| r.ext_id != id);
+                        }
                         self.sync_ui();
                     }
                 }
@@ -874,6 +974,7 @@ fn main() {
         proxy,
         data_dir,
         extensions: Vec::new(),
+        web_request_rules: Vec::new(),
         content_init: CONTENT_INIT.to_string(),
     };
 

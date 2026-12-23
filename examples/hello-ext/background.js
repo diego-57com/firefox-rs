@@ -5,7 +5,16 @@ browser.runtime.onInstalled.addListener(async function (info) {
   await browser.storage.local.set({ contador: n });
   browser.action.setBadgeText({ text: String(n) });
   browser.action.setTitle({ title: 'Exemplo WebExtensions (' + n + ')' });
+  // Exemplo de bloqueio declarativo via webRequest
+  browser.webRequest.addBlockingRule({
+    urls: ['*://*.tracker.example/*'],
+    action: 'cancel'
+  });
   console.log('[ext] instalada, contador =', n);
+});
+
+browser.webRequest.onBeforeRequest.addListener(function (details) {
+  console.log('[ext] pedido:', details.url);
 });
 
 browser.tabs.onCreated.addListener(function (tab) {
