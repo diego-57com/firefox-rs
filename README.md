@@ -1,6 +1,6 @@
 # Firefox RS
 
-Projeto de **longo prazo** com uma meta ambiciosa: **reconstruir o Firefox em Rust**,
+Projeto de vibe coding de **longo prazo** com uma meta ambiciosa: **reconstruir o Firefox em Rust**,
 começando pelo motor (`gecko/`) e pelo host de extensões WebExtensions, usando
 o WebView2 provisoriamente onde o motor ainda não chega.
 
