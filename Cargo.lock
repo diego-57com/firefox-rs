@@ -529,6 +529,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 name = "firefox-rs"
 version = "0.1.0"
 dependencies = [
+ "gecko",
  "png",
  "serde_json",
  "tao",
@@ -748,6 +749,14 @@ dependencies = [
  "libc",
  "system-deps 9.0.1",
  "x11",
+]
+
+[[package]]
+name = "gecko"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "tempfile",
 ]
 
 [[package]]

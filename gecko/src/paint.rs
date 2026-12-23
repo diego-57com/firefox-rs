@@ -9,7 +9,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 
-use super::layout::LayoutBox;
+use crate::layout::LayoutBox;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -93,10 +93,10 @@ pub fn parse_color(input: &str) -> Option<[u8; 4]> {
     Some(named)
 }
 
-fn border_width(style: &super::layout::StyleMap) -> f32 {
+fn border_width(style: &crate::layout::StyleMap) -> f32 {
     style
         .get("border-width")
-        .and_then(|v| super::layout::parse_length(v, 100.0, 16.0))
+        .and_then(|v| crate::layout::parse_length(v, 100.0, 16.0))
         .unwrap_or(0.0)
 }
 
@@ -156,7 +156,7 @@ fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>) {
         let font = box_
             .style
             .get("font-size")
-            .and_then(|v| super::layout::parse_length(v, 16.0, 16.0))
+            .and_then(|v| crate::layout::parse_length(v, 16.0, 16.0))
             .unwrap_or(16.0);
         let glyph_w = font * 0.55;
         let mut cursor = rect.x;
@@ -224,7 +224,7 @@ pub fn save_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> std::io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{layout, parser, style};
+    use crate::{layout, parser, style};
 
     #[test]
     fn parses_colors() {

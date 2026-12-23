@@ -1,9 +1,9 @@
-//! Núcleo do motor — ponto de partida para a substituição progressiva do
-//! WebView2 por componentes escritos em Rust.
-//!
-//! Na Fase 1 este módulo só normaliza URLs. Os módulos `parser`, `style`,
-//! `layout`, `script` e `net` estão esboçados com as fronteiras que um motor
-//! tipo Gecko/Servo precisa. Cada fase do ROADMAP preenche um destes módulos.
+//! Compatibilidade: o motor mudou-se para o crate `gecko/`.
+//! Este módulo re-exporta os subsistemas para o browser e mantém a
+//! normalização de URLs do shell.
+
+#[allow(unused_imports)]
+pub use gecko::{dom, frame, layout, net, paint, parser, pres_shell, style};
 
 /// Codifica uma string para uso em query string (application/x-www-form-urlencoded).
 fn url_encode(input: &str) -> String {
@@ -21,18 +21,12 @@ fn url_encode(input: &str) -> String {
 }
 
 /// Transforma o que o utilizador escreveu na barra de endereço num URL.
-///
-/// - `exemplo.pt`           -> `https://exemplo.pt`
-/// - `http://...`           -> mantém
-/// - texto com espaços      -> pesquisa no DuckDuckGo
-/// - `home:`                -> página inicial local
 pub fn normalize_url(input: &str) -> String {
     let value = input.trim();
 
     if value.is_empty() || value.eq_ignore_ascii_case("about:home") {
         return super::HOME_URL.to_string();
     }
-
     if value.eq_ignore_ascii_case("home:") || value.eq_ignore_ascii_case("home") {
         return super::HOME_URL.to_string();
     }
@@ -47,17 +41,14 @@ pub fn normalize_url(input: &str) -> String {
         return value.to_string();
     }
 
-    // Parece um domínio: navegar diretamente.
     if value.contains('.') && !value.contains(' ') {
         return format!("https://{value}");
     }
 
-    // Caso contrário é uma pesquisa.
     format!("https://duckduckgo.com/?q={}", url_encode(value))
 }
 
-/// Formato simplificado do URL na barra de endereço, como o Firefox:
-/// `https://www.github.com/diego/` -> `github.com/diego/`
+/// Formato simplificado do URL na barra de endereço, como o Firefox.
 pub fn display_url(url: &str) -> String {
     let mut s = url;
     for scheme in ["https://", "http://", "file://"] {
@@ -80,37 +71,6 @@ pub fn display_url(url: &str) -> String {
     s.to_string()
 }
 
-// ---------------------------------------------------------------------------
-// Esqueleto do motor (Fase 2+)
-// ---------------------------------------------------------------------------
-
-/// Tokenizer HTML5 + construção de árvore DOM (Fase 2).
-pub mod parser;
-
-/// Parser CSS, seletores e cascata (Fase 3).
-pub mod style;
-
-/// Layout: converte DOM + estilos numa árvore de caixas com posições.
-pub mod layout;
-
-/// Display list + rasterizador software (Fase 5).
-pub mod paint;
-
-/// Runtime de JavaScript.
-#[allow(dead_code)]
-pub mod script {
-    /// TODO(Fase 6): integrar um motor JS (por exemplo Boa ou deno_core)
-    /// e expor a binding DOM.
-    pub fn evaluate(_source: &str) {}
-}
-
-/// Camada de rede (HTTP/HTTPS, cache, cookies).
-#[allow(dead_code)]
-pub mod net {
-    /// TODO(Fase 6): cliente HTTP, cache HTTP, cookies e segurança de origem.
-    pub fn fetch(_url: &str) {}
-}
-
 #[cfg(test)]
 mod tests {
     use super::normalize_url;
@@ -129,6 +89,14 @@ mod tests {
     }
 
     #[test]
+    fn scheme_is_preserved() {
+        assert_eq!(
+            normalize_url("http://localhost:8080"),
+            "http://localhost:8080"
+        );
+    }
+
+    #[test]
     fn display_url_is_simplified() {
         assert_eq!(super::display_url("https://www.github.com/"), "github.com");
         assert_eq!(
@@ -136,13 +104,5 @@ mod tests {
             "github.com/diego/"
         );
         assert_eq!(super::display_url("home:"), "");
-    }
-
-    #[test]
-    fn scheme_is_preserved() {
-        assert_eq!(
-            normalize_url("http://localhost:8080"),
-            "http://localhost:8080"
-        );
     }
 }

@@ -10,8 +10,8 @@
 
 use std::collections::HashMap;
 
-use super::parser::Node;
-use super::style::{self, Element, Stylesheet};
+use crate::parser::Node;
+use crate::style::{self, Element, Stylesheet};
 
 pub type StyleMap = HashMap<String, String>;
 
@@ -403,7 +403,7 @@ fn layout_node<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::parser;
+    use crate::parser;
 
     #[test]
     fn parses_css_lengths() {

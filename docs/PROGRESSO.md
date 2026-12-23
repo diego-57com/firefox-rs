@@ -89,8 +89,24 @@
 - Bug corrigido: `sync_ui` com zero abas ao carregar extensões no arranque
 - 32 testes unitários a passar
 
+## 2026-12-23 — Início da reconstrução do motor Gecko ✅
+
+- Novo crate `gecko/` (workspace): motor próprio migrado e reorganizado
+  segundo a arquitetura do Gecko
+  - `dom.rs`: `Dom` indexado, `querySelector`, listeners por nó, eventos com bubbling
+  - `frame.rs`: `FrameTree` (`nsIFrame`) + Reflow sobre DOM + estilos computados
+  - `pres_shell.rs`: `PresShell` (`nsPresShell`) coordinando DOM → Style → Reflow → Paint
+  - `net.rs`: `ResourceLoader` (memória/ficheiros), base de `nsIChannel`
+  - `parser.rs`, `style.rs`, `layout.rs`, `paint.rs` migrados do browser
+- `src/engine.rs` passa a re-exportar o crate `gecko` (sem duplicação)
+- `--gecko-dump` e `--render` usam agora `gecko::GeckoEngine`
+- Bugs corrigidos: listeners DOM eram globais; frames de texto herdavam borda do pai
+- 40 testes no workspace, zero warnings
+
 ## Próximos passos
 
+- `gecko`: flexbox/grid, fontes reais, incremental reflow, JS (SpiderMonkey-equivalente)
+- `gecko/net`: HTTP, cache, cookies, CORS
 - `webRequest` (bloqueio/redirecionamento, base do uBlock Origin)
 - `contextMenus`, `notifications`, `downloads`, `scripting`, XPI/zip
 - Fase 2: mais tree construction, html5lib-tests

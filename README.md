@@ -1,6 +1,24 @@
 # Firefox RS
 
-Projeto de **longo prazo** com uma meta ambiciosa: reconstruir um browser tipo Firefox em Rust.
+Projeto de **longo prazo** com uma meta ambiciosa: **reconstruir o Firefox em Rust**,
+começando pelo motor (`gecko/`) e pelo host de extensões WebExtensions, usando
+o WebView2 provisoriamente onde o motor ainda não chega.
+
+## Progresso estimado
+
+| Subsistema | Cobertura aproximada |
+|---|---|
+| Shell / UI (aparência Firefox Proton) | ~35% |
+| WebExtensions (APIs e eventos) | ~15% |
+| Gecko: HTML/DOM | ~15% |
+| Gecko: CSS / cascata | ~20% |
+| Gecko: Layout / Frames / Reflow | ~10% |
+| Gecko: Pintura / DisplayList | ~5% |
+| Gecko: JavaScript | 0% (provisório via WebView2) |
+| Gecko: Rede / cache / cookies | 0% (provisório via WebView2) |
+| Gecko: compositor / GPU / a11y | 0% (provisório via WebView2) |
+| **Total do Firefox completo** | **~10%** |
+| **Browser utilizável hoje (com WebView2)** | **~35%** |
 
 ## Realidade (importante)
 
@@ -50,23 +68,35 @@ reescrevê-lo em Rust (o projeto Servo ficou pelo caminho). Portanto:
 - Texto como wireframe tipográfico (glyph blocks, até integração de fontes)
 - **Primeira renderização 100% Rust, sem WebView2:**
   `firefox-rs --render ficheiro.html ficheiro.css saida.png`
-- 27 testes unitários no total
+
+**Motor Gecko (`gecko/`):**
+- `Dom` com IDs estáveis, `querySelector` e eventos com bubbling
+- `PresShell`: coordena DOM → cascata → `FrameTree` (Reflow) → `DisplayList` → PNG
+- `ResourceLoader` (memória e ficheiros locais), base para rede/cache
+- 40 testes no workspace (`cargo test --workspace`)
+- Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
 
 ```
-firefox-rs/
+firefox-rs/                  # workspace Cargo
 ├── Cargo.toml
+├── gecko/                   # MOTOR Gecko em Rust (crate independente)
+│   ├── src/
+│   │   ├── dom.rs           # DOM indexado + eventos (bubbling)
+│   │   ├── parser.rs        # Tokenizer HTML5 + construção de árvore
+│   │   ├── style.rs         # CSS, selectores, cascata, herança
+│   │   ├── layout.rs        # Box model, fluxo, unidades
+│   │   ├── frame.rs         # Árvore de Frames (nsIFrame) + Reflow
+│   │   ├── pres_shell.rs    # PresShell (coordena DOM→Style→Reflow→Paint)
+│   │   ├── paint.rs         # DisplayList + rasterizador RGBA/PNG
+│   │   └── net.rs           # ResourceLoader (memória/ficheiros)
+│   └── tests/               # Integração do motor
 ├── src/
 │   ├── main.rs              # loop de eventos, janelas, abas, IPC
-│   ├── engine.rs            # normalização de URLs + módulos do motor
+│   ├── engine.rs            # re-exports do crate gecko + URL
 │   ├── extensions.rs        # Host WebExtensions (manifest, shim, storage)
-│   ├── icons.rs             # Ícones oficiais do Firefox (provisórios)
-│   └── engine/
-│       ├── parser.rs        # Fase 2: tokenizer + árvore DOM
-│       ├── style.rs         # Fase 3: parser CSS + cascata
-│       ├── layout.rs        # Fase 4: box model + fluxo
-│       └── paint.rs         # Fase 5: display list + PNG
+│   └── icons.rs             # Ícones oficiais do Firefox (provisórios)
 ├── examples/hello-ext/      # Extensão WebExtensions de exemplo
 ├── assets/icons/            # Ícones oficiais Mozilla (MPL-2.0)
 ├── ui/

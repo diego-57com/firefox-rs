@@ -772,17 +772,22 @@ fn main() {
                     std::fs::read_to_string(&args[3]),
                 ) {
                     (Ok(html), Ok(css)) => {
-                        let doc = engine::parser::parse(&html);
-                        let sheet = engine::style::parse(&css);
-                        let tree = engine::layout::layout(&doc, &sheet, 960.0);
-                        let list = engine::paint::display_list(&tree);
+                        let gecko = gecko::GeckoEngine::new(&html, &css, 960.0);
                         let w = 960usize;
-                        let h = (tree.height.ceil().max(200.0) as usize).min(4000);
-                        let px = engine::paint::rasterize(&list, w, h, [28, 27, 34, 255]);
-                        match engine::paint::save_png(&args[4], w as u32, h as u32, &px) {
-                            Ok(()) => println!("[fx] guardado {} ({}x{}, {} comandos)", args[4], w, h, list.len()),
-                            Err(e) => eprintln!("[fx] erro ao guardar PNG: {e}"),
+                        let h = (gecko.shell.frames.frame(gecko.shell.frames.root).height.ceil().max(200.0) as usize).min(4000);
+                        match gecko.render_png(&args[4], w, h, [28, 27, 34, 255]) {
+                            Ok(()) => println!("[gecko] guardado {} ({}x{}, {} comandos)", args[4], w, h, gecko.shell.display_list.len()),
+                            Err(e) => eprintln!("[gecko] erro ao guardar PNG: {e}"),
                         }
+                    }
+                    (Err(e), _) | (_, Err(e)) => eprintln!("[fx] erro: {e}"),
+                }
+            }
+            "--gecko-dump" if args.len() >= 4 => {
+                match (std::fs::read_to_string(&args[2]), std::fs::read_to_string(&args[3])) {
+                    (Ok(html), Ok(css)) => {
+                        let gecko = gecko::GeckoEngine::new(&html, &css, 960.0);
+                        print!("{}", gecko.shell.dump_frames());
                     }
                     (Err(e), _) | (_, Err(e)) => eprintln!("[fx] erro: {e}"),
                 }
@@ -802,7 +807,10 @@ fn main() {
             }
             _ => {}
         }
-        if args[1].starts_with("--dump-") || args[1] == "--render" {
+        if args[1].starts_with("--dump-")
+            || args[1] == "--render"
+            || args[1] == "--gecko-dump"
+        {
             return;
         }
     }

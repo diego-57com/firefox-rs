@@ -1,0 +1,12 @@
+[package]
+name = "gecko"
+version = "0.1.0"
+edition = "2024"
+description = "Motor de browser em Rust inspirado no Gecko (projeto Firefox RS)"
+publish = false
+
+[dependencies]
+png = "0.17"
+
+[dev-dependencies]
+tempfile = "3"
