@@ -19,19 +19,6 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 | Gecko: compositor / GPU / a11y | 0% (provisório via WebView2) |
 | **Total do Firefox completo** | **~10%** |
 | **Browser utilizável hoje (com WebView2)** | **~35%** |
-
-## Realidade (importante)
-
-O Firefox verdadeiro é o **Gecko**: ≈30 milhões de linhas, maioritariamente C++,
-com 25 anos de trabalho e milhares de engenheiros. Nem a Mozilla conseguiu
-reescrevê-lo em Rust (o projeto Servo ficou pelo caminho). Portanto:
-
-- **Meta:** chegar, ao longo de anos, a um browser completo escrito em Rust.
-- **Hoje (Fase 1):** um browser **real e funcional** em Rust, com interface
-  inspirada no Firefox. O motor de renderização é o **WebView2 do Edge**
-  (via `wry`), não o Gecko. Isto dá-nos uma base que funciona já, enquanto
-  construímos as peças do motor em Rust.
-
 ## O que já funciona
 
 **Fase 1 — Shell funcional:**
