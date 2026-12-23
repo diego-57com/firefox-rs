@@ -149,6 +149,47 @@
   #menu .sep { height: 1px; background: var(--border); margin: 6px 4px; }
   #menu .hint { color: var(--muted); font-size: 11px; padding: 6px 12px 4px; }
 
+  #ext-panel {
+    position: absolute; right: 8px; top: 88px; z-index: 11;
+    width: 320px; background: #2b2a33; border: 1px solid var(--border);
+    border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.55);
+    padding: 10px; display: none;
+  }
+  #ext-panel.open { display: block; }
+  .ext-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-weight: 600; font-size: 13px; padding: 2px 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ext-head .icon-btn svg { width: 13px; height: 13px; }
+  #ext-list { max-height: 240px; overflow: auto; margin: 6px 0; }
+  .ext-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 4px;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+  }
+  .ext-row .info { flex: 1; min-width: 0; }
+  .ext-row .info b { display: block; font-size: 12px; }
+  .ext-row .info small { color: var(--muted); font-size: 10px; }
+  .ext-row button {
+    padding: 4px 8px; border-radius: 5px; background: var(--surface-hover);
+    font-size: 11px; color: var(--text);
+  }
+  #ext-load-form { display: flex; gap: 6px; margin-top: 6px; }
+  #ext-load-form input {
+    flex: 1; min-width: 0; height: 30px; border-radius: 6px;
+    border: 1px solid var(--border); background: #1c1b22; color: var(--text);
+    padding: 0 8px; font: inherit; font-size: 11px; outline: none; user-select: text;
+  }
+  #ext-load-form button {
+    height: 30px; padding: 0 10px; border-radius: 6px;
+    background: var(--accent); color: white; font-size: 11px;
+  }
+  #menu-btn .count {
+    position: absolute; margin: -14px 0 0 14px; font-size: 9px;
+    background: var(--accent); color: #fff; border-radius: 7px;
+    padding: 1px 4px; display: none;
+  }
+
   #toast {
     position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
     background: #2b2a33; border: 1px solid var(--border); color: var(--text);
@@ -197,7 +238,7 @@
     </form>
 
     <button class="nav-btn" id="menu-btn" title="Menu do Firefox">
-      <svg><use href="#fx-menu"/></svg>
+      <svg><use href="#fx-menu"/></svg><span class="count" id="ext-count"></span>
     </button>
   </div>
 
@@ -207,7 +248,20 @@
     <button data-cmd="reload"><svg><use href="#fx-reload"/></svg> Recarregar</button>
     <div class="sep"></div>
     <button data-cmd="focus-address"><svg><use href="#fx-shield"/></svg> Focar barra de endereço</button>
-    <div class="hint">Firefox RS · Fase 2 em curso</div>
+    <button data-cmd="show-extensions"><svg><use href="#fx-menu"/></svg> Extensões e temas</button>
+    <div class="hint">Firefox RS · WebExtensions em curso</div>
+  </div>
+
+  <div id="ext-panel">
+    <div class="ext-head">
+      <span>Extensões</span>
+      <button class="icon-btn" data-cmd="hide-extensions" title="Fechar"><svg><use href="#fx-close"/></svg></button>
+    </div>
+    <div id="ext-list"></div>
+    <form id="ext-load-form">
+      <input id="ext-path" type="text" spellcheck="false" placeholder="Caminho da pasta da extensão">
+      <button type="submit">Carregar</button>
+    </form>
   </div>
 
   <div id="toast"></div>
@@ -226,6 +280,9 @@
   var menu = document.getElementById('menu');
   var identity = document.getElementById('identity');
   var toast = document.getElementById('toast');
+  var extPanel = document.getElementById('ext-panel');
+  var extList = document.getElementById('ext-list');
+  var extCount = document.getElementById('ext-count');
   var toastTimer = null;
 
   function showToast(text) {
@@ -291,6 +348,37 @@
     var reload = document.getElementById('reload');
     reload.title = state.loading ? 'Parar' : 'Recarregar (Ctrl+R)';
     document.title = (state.title && state.title !== 'home:' ? state.title : 'Nova aba') + ' — Mozilla Firefox';
+
+    var exts = state.extensions || [];
+    extCount.textContent = exts.length ? String(exts.length) : '';
+    extCount.style.display = exts.length ? 'block' : 'none';
+    extList.innerHTML = '';
+    if (!exts.length) {
+      var empty = document.createElement('div');
+      empty.className = 'hint';
+      empty.style.padding = '10px 4px';
+      empty.textContent = 'Nenhuma extensão carregada.';
+      extList.appendChild(empty);
+    }
+    exts.forEach(function (ext) {
+      var row = document.createElement('div');
+      row.className = 'ext-row';
+      var info = document.createElement('div');
+      info.className = 'info';
+      var b = document.createElement('b');
+      b.textContent = ext.name + (ext.badge ? ' [' + ext.badge + ']' : '');
+      var small = document.createElement('small');
+      small.textContent = 'v' + ext.version + (ext.enabled ? ' · ativa' : ' · desativada');
+      info.appendChild(b);
+      info.appendChild(small);
+      var btn = document.createElement('button');
+      btn.dataset.cmd = 'toggle-extension';
+      btn.dataset.id = ext.id;
+      btn.textContent = ext.enabled ? 'Desativar' : 'Ativar';
+      row.appendChild(info);
+      row.appendChild(btn);
+      extList.appendChild(row);
+    });
   }
 
   document.addEventListener('click', function (e) {
@@ -303,9 +391,26 @@
     if (cmd === 'close-tab') e.stopPropagation();
     send({
       cmd: cmd,
-      id: target.dataset.id ? Number(target.dataset.id) : undefined
+      id: target.dataset.cmd === 'toggle-extension'
+        ? target.dataset.id
+        : (target.dataset.id ? Number(target.dataset.id) : undefined)
     });
     if (menu.classList.contains('open')) menu.classList.remove('open');
+    if (cmd === 'show-extensions') extPanel.classList.add('open');
+    if (cmd === 'hide-extensions') extPanel.classList.remove('open');
+    if (extPanel.classList.contains('open') && cmd !== 'toggle-extension') {
+      extPanel.classList.remove('open');
+    }
+  });
+
+  document.getElementById('ext-load-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = document.getElementById('ext-path');
+    if (input.value.trim()) {
+      send({ cmd: 'load-extension', value: input.value.trim() });
+      input.value = '';
+      showToast('A carregar extensão…');
+    }
   });
 
   document.getElementById('menu-btn').addEventListener('click', function () {

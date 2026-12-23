@@ -75,9 +75,25 @@
 - Repositório: `https://github.com/diego-57com/firefox-rs`
 - Permissão `Contents: Read and write` corrigida; push funcionando
 
+## 2026-12-23 — Host WebExtensions (compatibilidade Firefox) ✅
+
+- `src/extensions.rs`: manifest V2/V3, carregamento de pasta, ids estáveis,
+  leitura segura de ficheiros (anti path traversal), storage JSON persistente,
+  shim `browser.*`/`chrome.*` com Promises sobre IPC
+- `src/main.rs`: `ExtensionRuntime`, bridge de chamadas (`runtime`, `tabs`,
+  `storage.local`, `action`, `i18n`, `permissions`), emissão de eventos
+  (`tabs.*`, `runtime.*`, `webNavigation.*`), `content_scripts` injetados,
+  painel "Extensões e temas", `--load-extension <pasta>`, restauro automático
+- `examples/hello-ext/`: extensão V3 de exemplo verificada em execução real
+  (`storage.local.set` + `action.setBadgeText` funcionaram via IPC)
+- Bug corrigido: `sync_ui` com zero abas ao carregar extensões no arranque
+- 32 testes unitários a passar
+
 ## Próximos passos
 
+- `webRequest` (bloqueio/redirecionamento, base do uBlock Origin)
+- `contextMenus`, `notifications`, `downloads`, `scripting`, XPI/zip
 - Fase 2: mais tree construction, html5lib-tests
 - Fase 4: flexbox, inline layout completo, margin collapse
-- Fase 5: fontes reais (glyph rasterization), compositor
+- Fase 5: fontes reais, compositor
 - Fase 6: motor JavaScript + bindings DOM

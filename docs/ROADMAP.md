@@ -9,6 +9,11 @@ introduz um componente Rust que passa a ser usado pelo browser, substituindo
 uma responsabilidade que antes estava no WebView2. Isto é o inverso do que a
 Mozilla tentou com o Servo (que tentou substituir o Gecko de uma vez).
 
+**Requisito transversal: compatibilidade WebExtensions.** O host de extensões
+é desenvolvido em paralelo às fases do motor e falará sempre com o Browser Core
+em Rust (não com o motor de renderização), para sobreviver à troca do WebView2.
+Ver secção "Extensões" abaixo.
+
 ---
 
 ## Fase 1 — Shell funcional ✅ (concluída)
@@ -128,6 +133,18 @@ sem WebView2. Primeira substituição real do motor.
 - Segurança: sandbox, process isolation, fuzzing
 
 ---
+
+## Extensões (faixa paralela)
+
+| Etapa | Estado | Cobertura |
+|---|---|---|
+| Manifest V2/V3, carregamento de pasta, storage | ✅ | Base |
+| `runtime`, `tabs`, `storage.local`, `action`, eventos `tabs.*` | ✅ | Extensões simples |
+| `content_scripts`, `tabs.sendMessage`, `scripting` | parcial | Injeção + mensagens |
+| `webRequest` (bloquear/redirecionar), `webNavigation` | por fazer | uBlock Origin |
+| `contextMenus`, `notifications`, `downloads`, `i18n`, `cookies` | por fazer | Uso geral |
+| XPI (zip), permissões, CSP, `about:addons` completo | por fazer | Instalação real |
+| Compatibilidade com addons.mozilla.org | objetivo final | Ecossistema Firefox |
 
 ## Como medir progresso
 

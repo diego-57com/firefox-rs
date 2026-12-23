@@ -60,11 +60,15 @@ firefox-rs/
 ├── src/
 │   ├── main.rs              # loop de eventos, janelas, abas, IPC
 │   ├── engine.rs            # normalização de URLs + módulos do motor
+│   ├── extensions.rs        # Host WebExtensions (manifest, shim, storage)
+│   ├── icons.rs             # Ícones oficiais do Firefox (provisórios)
 │   └── engine/
 │       ├── parser.rs        # Fase 2: tokenizer + árvore DOM
 │       ├── style.rs         # Fase 3: parser CSS + cascata
 │       ├── layout.rs        # Fase 4: box model + fluxo
 │       └── paint.rs         # Fase 5: display list + PNG
+├── examples/hello-ext/      # Extensão WebExtensions de exemplo
+├── assets/icons/            # Ícones oficiais Mozilla (MPL-2.0)
 ├── ui/
 │   ├── chrome.html          # barra de interface (HTML/CSS/JS)
 │   └── home.html            # página de nova aba
@@ -74,13 +78,33 @@ firefox-rs/
     └── PROGRESSO.md         # registo de marcos
 ```
 
+## Extensões WebExtensions (novo)
+
+O browser inclui um **host de extensões WebExtensions** ligado ao Browser Core
+em Rust:
+
+- `manifest.json` V2 e V3 (background scripts/page/service_worker, content_scripts)
+- `browser.*` e `chrome.*` com Promises sobre IPC
+- APIs: `runtime`, `tabs`, `storage.local`, `action`/`browserAction`, `i18n`, `permissions`
+- Eventos: `tabs.onCreated/onRemoved/onUpdated/onActivated`, `runtime.onInstalled/onMessage`, `webNavigation.onCommitted/onCompleted`
+- Storage persistente por extensão em `%LOCALAPPDATA%\FirefoxRS\extensions\<id>\storage.json`
+- Painel "Extensões e temas" no menu (listar, ativar/desativar, carregar pasta)
+- Carregamento por CLI: `firefox-rs.exe --load-extension <pasta>`
+- Extensão de exemplo funcional: `examples/hello-ext/`
+
 ## Como correr (Windows)
 
 Requisitos: Rust (edition 2024, Rust ≥ 1.92) e Microsoft Edge/WebView2 Runtime.
 
+**Executável já compilado:**
+```
+C:\Users\Diego\Documents\Projeto Padrão\firefox-rs\target\debug\firefox-rs.exe
+```
+(ou `.\run.ps1` para compilar e abrir)
+
+Com extensão de exemplo:
 ```powershell
-cd "C:\Users\Diego\Documents\Projeto Padrão\firefox-rs"
-cargo run
+.\target\debug\firefox-rs.exe --load-extension ".\examples\hello-ext"
 ```
 
 Para build otimizado:

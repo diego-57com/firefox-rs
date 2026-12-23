@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Exemplo WebExtensions",
+  "version": "1.0",
+  "description": "Extensão de teste para o host WebExtensions do Firefox RS",
+  "permissions": ["tabs", "storage"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

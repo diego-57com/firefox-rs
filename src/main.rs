@@ -18,8 +18,10 @@ use wry::{
 };
 
 mod engine;
+mod extensions;
 mod icons;
 
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
@@ -72,6 +74,8 @@ enum UserEvent {
     Title { id: u64, title: String },
     /// Uma página terminou (ou iniciou) carregamento.
     Loaded { id: u64, url: String },
+    /// Chamada de API WebExtensions vinda de um background/content script.
+    ExtensionApi { ext_id: String, body: String },
 }
 
 struct Tab {
@@ -80,6 +84,16 @@ struct Tab {
     url: String,
     view: WebView,
     loading: bool,
+}
+
+struct ExtensionRuntime {
+    id: String,
+    manifest: extensions::Manifest,
+    enabled: bool,
+    view: WebView,
+    storage: Value,
+    title: Option<String>,
+    badge: Option<String>,
 }
 
 struct Browser {
@@ -94,6 +108,9 @@ struct Browser {
     /// (posição original da janela, x do rato, y do rato) em pixels físicos.
     dragging: Option<(PhysicalPosition<i32>, f64, f64)>,
     proxy: EventLoopProxy<UserEvent>,
+    data_dir: PathBuf,
+    extensions: Vec<ExtensionRuntime>,
+    content_init: String,
 }
 
 impl Browser {
@@ -156,15 +173,42 @@ impl Browser {
             })
             .collect();
 
-        let active = &self.tabs[self.active];
+        let extensions: Vec<Value> = self
+            .extensions
+            .iter()
+            .map(|e| {
+                json!({
+                    "id": e.id,
+                    "name": e.manifest.name,
+                    "version": e.manifest.version,
+                    "description": e.manifest.description,
+                    "enabled": e.enabled,
+                    "badge": e.badge,
+                })
+            })
+            .collect();
+
+        let (url, title, display_url, can_back, can_forward, loading) =
+            match self.tabs.get(self.active) {
+                Some(active) => (
+                    active.url.as_str(),
+                    active.title.as_str(),
+                    engine::display_url(&active.url),
+                    active.view.can_go_back().unwrap_or(false),
+                    active.view.can_go_forward().unwrap_or(false),
+                    active.loading,
+                ),
+                None => ("", "", String::new(), false, false, false),
+            };
         let state = json!({
             "tabs": tabs,
-            "url": active.url,
-            "displayUrl": engine::display_url(&active.url),
-            "title": active.title,
-            "canBack": active.view.can_go_back().unwrap_or(false),
-            "canForward": active.view.can_go_forward().unwrap_or(false),
-            "loading": active.loading,
+            "url": url,
+            "displayUrl": display_url,
+            "title": title,
+            "canBack": can_back,
+            "canForward": can_forward,
+            "loading": loading,
+            "extensions": extensions,
         });
 
         let js = format!(
@@ -173,6 +217,297 @@ impl Browser {
         );
         if let Err(e) = self.chrome.evaluate_script(&js) {
             eprintln!("[fx] sync_ui: {e}");
+        }
+    }
+
+    /// Representação JSON de uma aba (formato WebExtensions `tabs.Tab`).
+    fn tab_json(&self, index: usize) -> Value {
+        let t = &self.tabs[index];
+        json!({
+            "id": t.id,
+            "index": index,
+            "url": t.url,
+            "title": t.title,
+            "active": index == self.active,
+            "highlighted": index == self.active,
+            "incognito": false,
+            "windowId": 1,
+            "status": if t.loading { "loading" } else { "complete" },
+        })
+    }
+
+    /// Envia um evento a todos os backgrounds de extensões ativos.
+    fn notify_extensions(&self, name: &str, payload: Value) {
+        let js = format!(
+            "if (window.__fxExt) window.__fxExt.event({}, {});",
+            json!(name),
+            payload
+        );
+        for ext in &self.extensions {
+            if ext.enabled {
+                let _ = ext.view.evaluate_script(&js);
+            }
+        }
+    }
+
+    fn reply_ext(view: &WebView, call_id: &Value, result: Value, error: Option<&str>) {
+        let js = format!(
+            "if (window.__fxExt) window.__fxExt.deliver({}, {}, {});",
+            call_id,
+            result,
+            json!(error)
+        );
+        let _ = view.evaluate_script(&js);
+    }
+
+    /// Carrega uma extensão descomprimida (pasta com manifest.json).
+    fn load_extension(&mut self, path: &Path) {
+        let ext = match extensions::load_unpacked(path) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("[fx-ext] {e}");
+                return;
+            }
+        };
+        if self.extensions.iter().any(|x| x.id == ext.id) {
+            println!("[fx-ext] já carregada: {}", ext.manifest.name);
+            return;
+        }
+
+        let p = self.proxy.clone();
+        let id = ext.id.clone();
+        let view = match WebViewBuilder::new()
+            .with_bounds(self.hidden_rect())
+            .with_html(extensions::background_html(&ext))
+            .with_ipc_handler(move |req| {
+                let _ = p.send_event(UserEvent::ExtensionApi {
+                    ext_id: id.clone(),
+                    body: req.body().clone(),
+                });
+            })
+            .build_as_child(&self.window)
+        {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("[fx-ext] falha ao criar background: {e}");
+                return;
+            }
+        };
+
+        let storage = extensions::load_storage(&self.data_dir, &ext.id);
+        let content_init = extensions::content_script_init(&ext).unwrap_or_default();
+        println!(
+            "[fx-ext] carregada: {} v{} ({})",
+            ext.manifest.name, ext.manifest.version, ext.id
+        );
+        self.extensions.push(ExtensionRuntime {
+            id: ext.id.clone(),
+            manifest: ext.manifest,
+            enabled: true,
+            view,
+            storage,
+            title: None,
+            badge: None,
+        });
+        if !content_init.is_empty() {
+            self.content_init.push('\n');
+            self.content_init.push_str(&content_init);
+        }
+
+        // Guardar caminho na lista de extensões para restauro no próximo arranque.
+        let list_path = self.data_dir.join("extensions.json");
+        let mut list: Vec<String> = std::fs::read_to_string(&list_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let canonical = std::fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .to_string();
+        if !list.contains(&canonical) {
+            list.push(canonical);
+            let _ = std::fs::create_dir_all(&self.data_dir);
+            let _ = std::fs::write(list_path, json!(list).to_string());
+        }
+
+        if let Some(ext) = self.extensions.iter().find(|e| e.id == ext.id) {
+            let _ = ext.view.evaluate_script(
+                "if (window.__fxExt) window.__fxExt.event('runtime.onInstalled', {reason:'install'});",
+            );
+        }
+        self.sync_ui();
+    }
+
+    /// Processa uma chamada de API WebExtensions.
+    fn handle_extension_api(&mut self, ext_id: &str, raw: &str) {
+        let msg: Value = match serde_json::from_str(raw) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let call_id = msg["callId"].clone();
+        let api = msg["api"].as_str().unwrap_or("").to_string();
+        let args = msg["args"].clone();
+        let source_id = ext_id.to_string();
+
+        let idx = match self.extensions.iter().position(|e| e.id == ext_id) {
+            Some(i) => i,
+            None => return,
+        };
+        if !self.extensions[idx].enabled {
+            Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some("extensão desativada"));
+            return;
+        }
+
+        match api.as_str() {
+            "runtime.sendMessage" => {
+                let message = args["message"].clone();
+                for (i, ext) in self.extensions.iter().enumerate() {
+                    if i != idx && ext.enabled {
+                        let js = format!(
+                            "if (window.__fxExt) window.__fxExt.event('runtime.onMessage', {});",
+                            json!({ "message": message, "sender": { "id": source_id } })
+                        );
+                        let _ = ext.view.evaluate_script(&js);
+                    }
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+            }
+            "tabs.query" => {
+                let mut out = Vec::new();
+                for i in 0..self.tabs.len() {
+                    if args["active"].as_bool() == Some(true) && i != self.active {
+                        continue;
+                    }
+                    out.push(self.tab_json(i));
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(out), None);
+            }
+            "tabs.create" => {
+                let url = args["url"].as_str().map(String::from);
+                match url.as_deref() {
+                    Some(u) if !u.is_empty() => self.add_tab(Some(u)),
+                    _ => self.add_tab(None),
+                }
+                let tab = self.tab_json(self.active);
+                Self::reply_ext(&self.extensions[idx].view, &call_id, tab, None);
+            }
+            "tabs.remove" => {
+                let ids: Vec<u64> = args["ids"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_u64).collect())
+                    .unwrap_or_default();
+                for id in ids {
+                    self.close_tab(id);
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+            }
+            "tabs.update" => {
+                let id = args["id"].as_u64();
+                let props = &args["props"];
+                if let Some(pos) = id.and_then(|i| self.tabs.iter().position(|t| t.id == i)) {
+                    self.active = pos;
+                    if let Some(url) = props["url"].as_str() {
+                        self.navigate(url);
+                    } else if props["active"].as_bool() == Some(true) {
+                        self.layout();
+                        self.sync_ui();
+                    }
+                    let tab = self.tab_json(pos);
+                    Self::reply_ext(&self.extensions[idx].view, &call_id, tab, None);
+                } else {
+                    Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some("separador não encontrado"));
+                }
+            }
+            "tabs.sendMessage" => {
+                let id = args["id"].as_u64();
+                let tab_pos = id.and_then(|i| self.tabs.iter().position(|t| t.id == i));
+                match tab_pos {
+                    Some(pos) => {
+                        let js = format!(
+                            "if (window.__fxExt) window.__fxExt.event('runtime.onMessage', {});",
+                            json!({ "message": args["message"], "sender": { "id": source_id }, "tab": self.tab_json(pos) })
+                        );
+                        let _ = self.tabs[pos].view.evaluate_script(&js);
+                        Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
+                    }
+                    None => Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some("separador não encontrado")),
+                }
+            }
+            "storage.local.get" => {
+                let storage = self.extensions[idx].storage.clone();
+                let result = match args["keys"] {
+                    Value::Null => storage,
+                    Value::String(ref k) => json!({ k: storage.get(k) }),
+                    Value::Array(ref keys) => {
+                        let mut obj = serde_json::Map::new();
+                        for k in keys {
+                            if let Some(s) = k.as_str() {
+                                if let Some(v) = storage.get(s) {
+                                    obj.insert(s.to_string(), v.clone());
+                                }
+                            }
+                        }
+                        Value::Object(obj)
+                    }
+                    _ => storage,
+                };
+                Self::reply_ext(&self.extensions[idx].view, &call_id, result, None);
+            }
+            "storage.local.set" => {
+                if let Some(values) = args["values"].as_object() {
+                    if let Some(obj) = self.extensions[idx].storage.as_object_mut() {
+                        for (k, v) in values {
+                            obj.insert(k.clone(), v.clone());
+                        }
+                    }
+                    let _ = extensions::save_storage(
+                        &self.data_dir,
+                        &self.extensions[idx].id,
+                        &self.extensions[idx].storage,
+                    );
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+            }
+            "storage.local.remove" => {
+                let keys: Vec<String> = match &args["keys"] {
+                    Value::String(s) => vec![s.clone()],
+                    Value::Array(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+                    _ => Vec::new(),
+                };
+                if let Some(obj) = self.extensions[idx].storage.as_object_mut() {
+                    for k in &keys {
+                        obj.remove(k);
+                    }
+                }
+                let _ = extensions::save_storage(
+                    &self.data_dir,
+                    &self.extensions[idx].id,
+                    &self.extensions[idx].storage,
+                );
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+            }
+            "action.setTitle" | "action.setBadgeText" => {
+                if let Some(title) = args["title"].as_str() {
+                    self.extensions[idx].title = Some(title.to_string());
+                }
+                if let Some(badge) = args["text"].as_str() {
+                    self.extensions[idx].badge = Some(badge.to_string());
+                }
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+                self.sync_ui();
+            }
+            "i18n.getMessage" => {
+                let key = args["key"].as_str().unwrap_or("");
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(key), None);
+            }
+            other => {
+                Self::reply_ext(
+                    &self.extensions[idx].view,
+                    &call_id,
+                    Value::Null,
+                    Some(&format!("API WebExtensions não implementada: {other}")),
+                );
+            }
         }
     }
 
@@ -194,7 +529,7 @@ impl Browser {
             .with_on_page_load_handler(move |_event, url| {
                 let _ = p_load.send_event(UserEvent::Loaded { id, url });
             })
-            .with_initialization_script(CONTENT_INIT);
+            .with_initialization_script(self.content_init.clone());
 
         let built = match url {
             Some(u) => builder.with_url(u.to_string()).build_as_child(&self.window),
@@ -218,6 +553,12 @@ impl Browser {
                 self.active = self.tabs.len() - 1;
                 self.layout();
                 self.sync_ui();
+                let info = self.tab_json(self.active);
+                self.notify_extensions("tabs.onCreated", info.clone());
+                self.notify_extensions(
+                    "tabs.onActivated",
+                    json!({ "tabId": info["id"], "windowId": 1 }),
+                );
             }
             Err(e) => eprintln!("[fx] falha ao criar aba: {e}"),
         }
@@ -234,6 +575,10 @@ impl Browser {
             }
             self.layout();
             self.sync_ui();
+            self.notify_extensions(
+                "tabs.onRemoved",
+                json!({ "tabId": id, "windowId": 1, "isWindowClosing": false }),
+            );
         }
     }
 
@@ -242,6 +587,10 @@ impl Browser {
             self.active = pos;
             self.layout();
             self.sync_ui();
+            self.notify_extensions(
+                "tabs.onActivated",
+                json!({ "tabId": id, "windowId": 1 }),
+            );
         }
     }
 
@@ -264,6 +613,15 @@ impl Browser {
                 };
                 self.tabs[i].loading = true;
                 self.sync_ui();
+                let info = self.tab_json(i);
+                self.notify_extensions(
+                    "tabs.onUpdated",
+                    json!({ "tabId": info["id"], "changeInfo": { "url": url }, "tab": info }),
+                );
+                self.notify_extensions(
+                    "webNavigation.onCommitted",
+                    json!({ "tabId": info["id"], "url": url, "frameId": 0 }),
+                );
             }
             Err(e) => eprintln!("[fx] navegação falhou: {e}"),
         }
@@ -274,6 +632,11 @@ impl Browser {
             Ok(v) => v,
             Err(_) => return,
         };
+        if msg["source"].as_str() == Some("extension") {
+            let ext_id = msg["extId"].as_str().unwrap_or("").to_string();
+            self.handle_extension_api(&ext_id, raw);
+            return;
+        }
         let cmd = msg["cmd"].as_str().unwrap_or("");
 
         match cmd {
@@ -339,6 +702,20 @@ impl Browser {
                 self.window.set_maximized(!maximized);
             }
             "close" => std::process::exit(0),
+            "load-extension" => {
+                if let Some(path) = msg["value"].as_str() {
+                    self.load_extension(Path::new(path));
+                }
+            }
+            "toggle-extension" => {
+                if let Some(id) = msg["id"].as_str() {
+                    if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == id) {
+                        ext.enabled = !ext.enabled;
+                        let _ = ext.view.set_visible(false);
+                        self.sync_ui();
+                    }
+                }
+            }
             "drag-start" => {
                 if let Ok(base) = self.window.outer_position() {
                     let x = msg["x"].as_f64().unwrap_or(0.0) * self.scale;
@@ -430,6 +807,23 @@ fn main() {
         }
     }
 
+    // Extensões passadas por linha de comando: --load-extension <pasta>
+    let mut cli_extensions: Vec<PathBuf> = Vec::new();
+    let mut i = 1;
+    while i + 1 < args.len() {
+        if args[i] == "--load-extension" {
+            cli_extensions.push(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+
+    let data_dir = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("FirefoxRS");
+
     let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -470,12 +864,30 @@ fn main() {
         scale,
         dragging: None,
         proxy,
+        data_dir,
+        extensions: Vec::new(),
+        content_init: CONTENT_INIT.to_string(),
     };
 
     if let Ok(v) = wry::webview_version() {
         println!("[fx] motor de renderização: {v}");
     }
-    println!("[fx] Firefox RS iniciado. Fase 1 — shell + WebView2.");
+    println!("[fx] Firefox RS iniciado. Fase 1 — shell + WebView2 + WebExtensions.");
+
+    // Restaurar extensões guardadas e carregar as passadas por CLI.
+    let list_path = browser.data_dir.join("extensions.json");
+    let saved: Vec<String> = std::fs::read_to_string(&list_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    for path in saved {
+        browser.load_extension(Path::new(&path));
+    }
+    for path in &cli_extensions {
+        browser.load_extension(path);
+    }
+
+    // (Os content scripts já foram acrescentados por `load_extension`.)
 
     browser.add_tab(None);
 
@@ -485,6 +897,9 @@ fn main() {
         match event {
             Event::UserEvent(event) => match event {
                 UserEvent::Ui(message) => browser.handle_ui(&message),
+                UserEvent::ExtensionApi { ext_id, body } => {
+                    browser.handle_extension_api(&ext_id, &body);
+                }
                 UserEvent::Title { id, title } => {
                     let mut changed = false;
                     if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id) {
@@ -512,6 +927,21 @@ fn main() {
                     }
                     if changed {
                         browser.sync_ui();
+                        let info = browser.tab_json(
+                            browser.tabs.iter().position(|t| t.id == id).unwrap_or(0),
+                        );
+                        browser.notify_extensions(
+                            "tabs.onUpdated",
+                            json!({
+                                "tabId": info["id"],
+                                "changeInfo": { "status": "complete" },
+                                "tab": info
+                            }),
+                        );
+                        browser.notify_extensions(
+                            "webNavigation.onCompleted",
+                            json!({ "tabId": info["id"], "url": info["url"], "frameId": 0 }),
+                        );
                     }
                 }
             },
