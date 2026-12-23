@@ -1,14 +1,15 @@
-//! Fase 5 (início): display list + rasterizador software em Rust.
+//! Fase 5: display list + rasterizador software em Rust.
 //!
-//! Constrói comandos de pintura a partir da árvore de layout (Fase 4) e
-//! rasteriza para um buffer RGBA / ficheiro PNG. Ainda sem fontes nem GPU;
-//! o texto é desenhado como blocos aproximados (wireframe tipográfico).
+//! Constrói comandos de pintura a partir da árvore de Frames (Reflow) e
+//! rasteriza para um buffer RGBA / ficheiro PNG. Com `FontBook` desenha
+//! glifos reais; sem fontes usa wireframe tipográfico.
 
 #![allow(dead_code)]
 
 use std::fs::File;
 use std::io::BufWriter;
 
+use crate::font::{FontBook, GlyphMask, is_bold};
 use crate::layout::LayoutBox;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,10 +20,12 @@ pub struct Rect {
     pub height: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisplayItem {
     pub rect: Rect,
     pub color: [u8; 4],
+    /// Máscara de cobertura de um glifo (quando `Some`, pinta texto real).
+    pub glyph: Option<GlyphMask>,
 }
 
 /// Interpreta cores CSS: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`, `rgba(...)` e nomes comuns.
@@ -100,14 +103,21 @@ fn border_width(style: &crate::layout::StyleMap) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Constrói a display list a partir da árvore de layout.
+/// Constrói a display list a partir da árvore de layout (wireframe de texto).
 pub fn display_list(root: &LayoutBox) -> Vec<DisplayItem> {
     let mut items = Vec::new();
-    collect(root, &mut items);
+    collect(root, &mut items, None);
     items
 }
 
-fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>) {
+/// Constrói a display list com glifos reais quando há fontes disponíveis.
+pub fn display_list_with_fonts(root: &LayoutBox, fonts: &FontBook) -> Vec<DisplayItem> {
+    let mut items = Vec::new();
+    collect(root, &mut items, Some(fonts));
+    items
+}
+
+fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>, fonts: Option<&FontBook>) {
     let rect = Rect {
         x: box_.x,
         y: box_.y,
@@ -117,7 +127,7 @@ fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>) {
 
     if let Some(bg) = box_.style.get("background-color").and_then(|s| parse_color(s)) {
         if bg[3] > 0 {
-            out.push(DisplayItem { rect, color: bg });
+            out.push(DisplayItem { rect, color: bg, glyph: None });
         }
     }
 
@@ -128,56 +138,75 @@ fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>) {
             .get("border-color")
             .and_then(|s| parse_color(s))
             .unwrap_or([80, 80, 90, 255]);
-        out.push(DisplayItem {
-            rect: Rect { x: rect.x, y: rect.y, width: rect.width, height: bw },
-            color,
-        });
-        out.push(DisplayItem {
-            rect: Rect { x: rect.x, y: rect.y + rect.height - bw, width: rect.width, height: bw },
-            color,
-        });
-        out.push(DisplayItem {
-            rect: Rect { x: rect.x, y: rect.y, width: bw, height: rect.height },
-            color,
-        });
-        out.push(DisplayItem {
-            rect: Rect { x: rect.x + rect.width - bw, y: rect.y, width: bw, height: rect.height },
-            color,
-        });
+        for r in [
+            Rect { x: rect.x, y: rect.y, width: rect.width, height: bw },
+            Rect { x: rect.x, y: rect.y + rect.height - bw, width: rect.width, height: bw },
+            Rect { x: rect.x, y: rect.y, width: bw, height: rect.height },
+            Rect { x: rect.x + rect.width - bw, y: rect.y, width: bw, height: rect.height },
+        ] {
+            out.push(DisplayItem { rect: r, color, glyph: None });
+        }
     }
 
-    // Wireframe tipográfico: um bloco por carácter não-espaço.
     if let Some(text) = &box_.text {
         let color = box_
             .style
             .get("color")
             .and_then(|s| parse_color(s))
             .unwrap_or([240, 240, 245, 255]);
-        let font = box_
+        let font_size = box_
             .style
             .get("font-size")
             .and_then(|v| crate::layout::parse_length(v, 16.0, 16.0))
             .unwrap_or(16.0);
-        let glyph_w = font * 0.55;
-        let mut cursor = rect.x;
-        for ch in text.chars() {
-            if !ch.is_whitespace() {
-                out.push(DisplayItem {
-                    rect: Rect {
-                        x: cursor,
-                        y: rect.y + (rect.height - font * 0.7) * 0.5,
-                        width: glyph_w * 0.72,
-                        height: font * 0.7,
-                    },
-                    color,
-                });
+        let bold = is_bold(&box_.style);
+
+        // Texto real com glifos rasterizados.
+        if let Some(book) = fonts.filter(|f| f.has_fonts()) {
+            let mut cursor_x = rect.x;
+            for ch in text.chars() {
+                if let Some(g) = book.rasterize(ch, font_size, bold) {
+                    if g.mask.coverage.iter().any(|&a| a > 0) {
+                        out.push(DisplayItem {
+                            rect: Rect {
+                                x: cursor_x,
+                                y: rect.y + (rect.height - g.height as f32) * 0.5,
+                                width: g.width as f32,
+                                height: g.height as f32,
+                            },
+                            color,
+                            glyph: Some(g.mask),
+                        });
+                    }
+                    cursor_x += g.advance;
+                } else {
+                    cursor_x += font_size * 0.55;
+                }
             }
-            cursor += glyph_w;
+        } else {
+            // Fallback: wireframe tipográfico.
+            let glyph_w = font_size * 0.55;
+            let mut cursor = rect.x;
+            for ch in text.chars() {
+                if !ch.is_whitespace() {
+                    out.push(DisplayItem {
+                        rect: Rect {
+                            x: cursor,
+                            y: rect.y + (rect.height - font_size * 0.7) * 0.5,
+                            width: glyph_w * 0.72,
+                            height: font_size * 0.7,
+                        },
+                        color,
+                        glyph: None,
+                    });
+                }
+                cursor += glyph_w;
+            }
         }
     }
 
     for child in &box_.children {
-        collect(child, out);
+        collect(child, out, fonts);
     }
 }
 
@@ -195,10 +224,24 @@ pub fn rasterize(items: &[DisplayItem], width: usize, height: usize, bg: [u8; 4]
         let y0 = item.rect.y.round().max(0.0) as usize;
         let x1 = ((item.rect.x + item.rect.width).round().max(0.0) as usize).min(width);
         let y1 = ((item.rect.y + item.rect.height).round().max(0.0) as usize).min(height);
-        let a = item.color[3] as f32 / 255.0;
+        let base_alpha = item.color[3] as f32 / 255.0;
         for y in y0..y1 {
             for x in x0..x1 {
                 let o = (y * width + x) * 4;
+                let a = match &item.glyph {
+                    Some(mask) => {
+                        let gx = x - x0;
+                        let gy = y - y0;
+                        if gx >= mask.width || gy >= mask.height {
+                            continue;
+                        }
+                        base_alpha * mask.coverage[gy * mask.width + gx] as f32 / 255.0
+                    }
+                    None => base_alpha,
+                };
+                if a <= 0.0 {
+                    continue;
+                }
                 for c in 0..3 {
                     pixels[o + c] =
                         (item.color[c] as f32 * a + pixels[o + c] as f32 * (1.0 - a)) as u8;
@@ -250,6 +293,7 @@ mod tests {
         let item = DisplayItem {
             rect: Rect { x: 2.0, y: 3.0, width: 4.0, height: 5.0 },
             color: [10, 20, 30, 255],
+            glyph: None,
         };
         let px = rasterize(&[item], 16, 16, [255, 255, 255, 255]);
         assert_eq!(&px[(3 * 16 + 2) * 4..(3 * 16 + 2) * 4 + 4], &[10, 20, 30, 255]);

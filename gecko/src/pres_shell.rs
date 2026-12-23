@@ -1,9 +1,10 @@
 //! PresShell: coordena DOM, StyleSet, FrameTree e DisplayList.
 //! Equivalente ao `nsPresShell` do Gecko — o ponto central de um documento.
 
-use crate::dom::{Dom, NodeId};
+use crate::dom::{Dom, NodeId, NodeKind};
+use crate::font::FontBook;
 use crate::frame::FrameTree;
-use crate::paint::{DisplayItem, display_list, rasterize, save_png};
+use crate::paint::{DisplayItem, display_list_with_fonts, rasterize, save_png};
 use crate::parser;
 use crate::style::{Stylesheet, parse as parse_css};
 
@@ -13,6 +14,9 @@ pub struct PresShell {
     pub frames: FrameTree,
     pub display_list: Vec<DisplayItem>,
     pub viewport: f32,
+    pub fonts: FontBook,
+    dirty: bool,
+    reflow_count: usize,
 }
 
 impl PresShell {
@@ -20,44 +24,83 @@ impl PresShell {
         let dom = Dom::from_parser(&parser::parse(html));
         let sheet = parse_css(css);
         let frames = FrameTree::reflow(&dom, &sheet, viewport);
-        let display_list = display_list(&frames.to_layout_box(frames.root));
+        let fonts = FontBook::system();
+        let display_list = Self::build_display_list(&frames, &fonts);
         Self {
             dom,
             sheet,
             frames,
             display_list,
             viewport,
+            fonts,
+            dirty: false,
+            reflow_count: 1,
         }
     }
 
-    /// Recalcula reflow e display list após alteração do DOM ou estilos.
+    fn build_display_list(frames: &FrameTree, fonts: &FontBook) -> Vec<DisplayItem> {
+        display_list_with_fonts(&frames.to_layout_box(frames.root), fonts)
+    }
+
+    /// Reflow completo (usado no carregamento inicial ou alteração de folha).
     pub fn reflow(&mut self) {
         self.frames = FrameTree::reflow(&self.dom, &self.sheet, self.viewport);
-        self.display_list = display_list(&self.frames.to_layout_box(self.frames.root));
+        self.display_list = Self::build_display_list(&self.frames, &self.fonts);
+        self.dirty = false;
+        self.reflow_count += 1;
+    }
+
+    /// Reflow incremental: só recalcula se o documento estiver marcado como sujo.
+    pub fn ensure_reflow(&mut self) -> bool {
+        if self.dirty {
+            self.reflow();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn reflow_count(&self) -> usize {
+        self.reflow_count
     }
 
     pub fn set_viewport(&mut self, width: f32) {
-        self.viewport = width;
-        self.reflow();
+        if (width - self.viewport).abs() > 0.5 {
+            self.viewport = width;
+            self.dirty = true;
+            self.ensure_reflow();
+        }
     }
 
-    /// Despacha um evento DOM e faz reflow (Gecko: event → style → layout → paint).
+    pub fn set_stylesheet(&mut self, css: &str) {
+        self.sheet = parse_css(css);
+        self.dirty = true;
+        self.ensure_reflow();
+    }
+
+    /// Despacha um evento DOM e marca o layout para reflow (event → style → layout → paint).
     pub fn dispatch_event(&mut self, target: NodeId, kind: &str, bubbles: bool) {
         self.dom.dispatch_event(target, kind, bubbles, None);
-        self.reflow();
+        self.mark_dirty();
+        self.ensure_reflow();
     }
 
     pub fn document_title(&self) -> Option<String> {
         let title = self.dom.query_selector("title")?;
         match self.dom.kind(title) {
-            crate::dom::NodeKind::Text(t) => Some(t.clone()),
-            _ => {
-                // `title` pode conter um filho de texto
-                self.dom.children(title).first().and_then(|&c| match self.dom.kind(c) {
-                    crate::dom::NodeKind::Text(t) => Some(t.clone()),
+            NodeKind::Text(t) => Some(t.clone()),
+            _ => self
+                .dom
+                .children(title)
+                .first()
+                .and_then(|&c| match self.dom.kind(c) {
+                    NodeKind::Text(t) => Some(t.clone()),
                     _ => None,
-                })
-            }
+                }),
         }
     }
 
@@ -101,10 +144,22 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let mut shell = PresShell::new("<div><button>ok</button></div>", "button { height: 40px; }", 800.0);
         let hits = Arc::new(Mutex::new(0));
-        let h = hits.clone();
         let btn = shell.dom.query_selector("button").unwrap();
+        let h = hits.clone();
         shell.dom.add_event_listener(btn, "click", move |_| *h.lock().unwrap() += 1);
+        let count = shell.reflow_count();
         shell.dispatch_event(btn, "click", true);
         assert_eq!(*hits.lock().unwrap(), 1);
+        assert_eq!(shell.reflow_count(), count + 1);
+        assert!(!shell.ensure_reflow());
+    }
+
+    #[test]
+    fn styles_change_triggers_reflow() {
+        let mut shell = PresShell::new("<p>texto</p>", "p { width: 100px; }", 800.0);
+        let before = shell.reflow_count();
+        shell.set_stylesheet("p { width: 300px; }");
+        assert_eq!(shell.reflow_count(), before + 1);
+        assert!((shell.frames.find_by_name("p").unwrap().width - 300.0).abs() < 0.1);
     }
 }

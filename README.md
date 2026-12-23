@@ -12,13 +12,14 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 | WebExtensions (APIs e eventos) | ~15% |
 | Gecko: HTML/DOM | ~15% |
 | Gecko: CSS / cascata | ~20% |
-| Gecko: Layout / Frames / Reflow | ~10% |
-| Gecko: Pintura / DisplayList | ~5% |
+| Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
+| Gecko: Pintura / DisplayList / fontes reais | ~15% |
 | Gecko: JavaScript | 0% (provisório via WebView2) |
 | Gecko: Rede / cache / cookies | 0% (provisório via WebView2) |
 | Gecko: compositor / GPU / a11y | 0% (provisório via WebView2) |
-| **Total do Firefox completo** | **~10%** |
-| **Browser utilizável hoje (com WebView2)** | **~35%** |
+| **Total do Firefox completo** | **~13%** |
+| **Browser utilizável hoje (com WebView2)** | **~38%** |
+
 ## O que já funciona
 
 **Fase 1 — Shell funcional:**
@@ -52,15 +53,16 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 **Fase 5 — Pintura (início):**
 - Display list + rasterizador software RGBA + exportação PNG (`png` crate)
 - Cores CSS (`#rgb`, `#rrggbb`, `rgb()`, `rgba()`, nomes), fundos, bordas
-- Texto como wireframe tipográfico (glyph blocks, até integração de fontes)
-- **Primeira renderização 100% Rust, sem WebView2:**
+- Texto real com fontes do sistema (`fontdue`), com fallback wireframe
+- **Renderização 100% Rust, sem WebView2:**
   `firefox-rs --render ficheiro.html ficheiro.css saida.png`
 
 **Motor Gecko (`gecko/`):**
 - `Dom` com IDs estáveis, `querySelector` e eventos com bubbling
 - `PresShell`: coordena DOM → cascata → `FrameTree` (Reflow) → `DisplayList` → PNG
+- Reflow incremental, flexbox, fluxo inline, `FontBook`
 - `ResourceLoader` (memória e ficheiros locais), base para rede/cache
-- 40 testes no workspace (`cargo test --workspace`)
+- 45 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
@@ -76,6 +78,7 @@ firefox-rs/                  # workspace Cargo
 │   │   ├── layout.rs        # Box model, fluxo, unidades
 │   │   ├── frame.rs         # Árvore de Frames (nsIFrame) + Reflow
 │   │   ├── pres_shell.rs    # PresShell (coordena DOM→Style→Reflow→Paint)
+│   │   ├── font.rs          # FontBook + rasterização de glifos (fontdue)
 │   │   ├── paint.rs         # DisplayList + rasterizador RGBA/PNG
 │   │   └── net.rs           # ResourceLoader (memória/ficheiros)
 │   └── tests/               # Integração do motor

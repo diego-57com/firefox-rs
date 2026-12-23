@@ -103,9 +103,21 @@
 - Bugs corrigidos: listeners DOM eram globais; frames de texto herdavam borda do pai
 - 40 testes no workspace, zero warnings
 
+## 2026-12-23 — Gecko: flexbox, inline, reflow incremental e fontes reais ✅
+
+- `gecko/src/frame.rs`: flexbox (`row`/`column`, `justify-content`, `align-items`,
+  `gap`, blockificação de itens), fluxo inline com quebra de linha
+- `gecko/src/pres_shell.rs`: `dirty` + `ensure_reflow()` (reflow incremental),
+  `set_stylesheet`, `reflow_count`
+- `gecko/src/font.rs` + `paint.rs`: `FontBook` (Segoe UI/Arial via `fontdue`) e
+  `DisplayItem.glyph` com máscaras de cobertura → **texto real** em PNG
+- Verificado visualmente: `Firefox RS` e parágrafos renderizados com fontes reais
+- 45 testes no workspace, zero warnings
+- Percentagem do Firefox completo: ~10% → ~13%
+
 ## Próximos passos
 
-- `gecko`: flexbox/grid, fontes reais, incremental reflow, JS (SpiderMonkey-equivalente)
+- `gecko`: grid, tabelas, `position`, JS (SpiderMonkey-equivalente)
 - `gecko/net`: HTTP, cache, cookies, CORS
 - `webRequest` (bloqueio/redirecionamento, base do uBlock Origin)
 - `contextMenus`, `notifications`, `downloads`, `scripting`, XPI/zip
