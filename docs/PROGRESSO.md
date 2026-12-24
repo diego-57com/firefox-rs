@@ -167,6 +167,19 @@
 - Nota: `bench` desaconselha activar a ponte N-API por velocidade (18,6× mais
   lenta devido à travessia); o port serve como verificação de equivalência
 
+## 2026-12-24 — Tokenizer HTML5 WHATWG a 100% (`html5lib-tests`) ✅
+
+- `gecko/src/entities.rs`: gerada a tabela oficial WHATWG (`html.spec.whatwg.org/entities.json`,
+  2231 entidades nomeadas), ordenada para pesquisa binária
+- `gecko/src/parser.rs`: correspondência mais longa (até 32 caracteres), entidades
+  legadas sem `;` com a regra de atributo (`=`/alfanumérico), referências numéricas
+  decimais/hexadecimais sem `;` obrigatório, remapeamento C1/Windows-1252 e
+  CDATA em conteúdo HTML tratado como comentário *bogus*
+- Bugs corrigidos: avanço do índice após `&#x...;` (prefixo `x` e `;`)
+- Conformidade `html5lib-tests` tokenizer: **47,1% → 100,0% (4213/4213)** em
+  `Data state` não-double-escaped; `namedEntities.test`: 4210/4210
+- 53 testes no workspace, `clippy -D warnings` e `fmt` limpos
+
 ## Próximos passos
 
 - `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises

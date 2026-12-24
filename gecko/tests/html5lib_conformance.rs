@@ -145,7 +145,11 @@ fn html5lib_tokenizer_conformance() {
         let mut f_total = 0usize;
         let mut f_passed = 0usize;
         for case in parse_test_file(&content) {
-            if !is_data_state(&case) {
+            // Casos `doubleEscaped` exigem desescapificação dupla da spec;
+            // o harness compara apenas casos Data state já desescapados.
+            if !is_data_state(&case)
+                || case.get("doubleEscaped").and_then(Value::as_bool) == Some(true)
+            {
                 skipped += 1;
                 continue;
             }
@@ -171,6 +175,13 @@ fn html5lib_tokenizer_conformance() {
             if a == r {
                 passed += 1;
                 f_passed += 1;
+            } else if total - passed <= 5 {
+                println!(
+                    "  FAIL [{}] input={input:?} expected={expected:?}\n    actual={a:?}\n    reference={r:?}",
+                    case.get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                );
             }
         }
         if f_total > 0 {

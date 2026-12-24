@@ -10,7 +10,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
 | WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
-| Gecko: HTML/DOM | ~18% |
+| Gecko: HTML/DOM (tokenizer WHATWG 100% em Data state; tree construction parcial) | ~25% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
@@ -66,7 +66,9 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - `js`: runtime JavaScript (`boa_engine`) + bindings DOM (`document`, `window`,
   `querySelector`, `textContent`, `getAttribute`/`setAttribute`,
   `addEventListener`, `document.title`), execução de `<script>` inline
-- 51 testes no workspace (`cargo test --workspace`)
+- `entities`: tabela oficial WHATWG (2231 entidades), correspondência mais
+  longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
+- 53 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
@@ -77,6 +79,7 @@ firefox-rs/                  # workspace Cargo
 ├── gecko/                   # MOTOR Gecko em Rust (crate independente)
 │   ├── src/
 │   │   ├── dom.rs           # DOM indexado + eventos (bubbling)
+│   │   ├── entities.rs      # Tabela WHATWG de entidades nomeadas (2231)
 │   │   ├── parser.rs        # Tokenizer HTML5 + construção de árvore
 │   │   ├── style.rs         # CSS, selectores, cascata, herança
 │   │   ├── layout.rs        # Box model, fluxo, unidades

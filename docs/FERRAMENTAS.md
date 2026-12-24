@@ -78,7 +78,7 @@ Medições executadas nesta máquina (2026-12-24):
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 erros, 0 avisos |
 | `cargo fmt --all -- --check` | ✅ limpo |
 | `rust-anything doctor` | ✅ tudo o que é obrigatório está instalado |
-| `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ⚠️ **1986/4214 = 47,1%** (falhas concentradas em `namedEntities.test`; 36 casos fora de `Data state` não contabilizados) |
+| `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ✅ **4213/4213 = 100,0%** em `Data state` não-double-escaped (37 casos fora desse âmbito; **tree construction ainda não coberta**) |
 | Renderização 100% Rust (`--render`) | ✅ PNG com fontes reais, tokens Proton e `<script>` executado por Boa |
 | Navegação real / sites complexos | ❌ ainda depende de WebView2 |
 | Compositor, GPU, a11y, input/hit-testing | ❌ 0% no motor próprio |

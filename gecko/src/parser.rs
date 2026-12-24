@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use crate::entities;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {
     Document(Vec<Node>),
@@ -180,47 +182,94 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')
 }
 
-fn decode_entities(input: &str) -> String {
-    let chars: Vec<char> = input.chars().collect();
+/// Remapeamento WHATWG de referências numéricas (0x80..=0x9F → Windows-1252).
+fn numeric_char_ref(cp: u32) -> char {
+    const C1: [u32; 32] = [
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x018F,
+    ];
+    let cp = match cp {
+        0 => 0xFFFD,
+        0x80..=0x9F => C1[(cp - 0x80) as usize],
+        cp if cp > 0x10FFFF || (0xD800..=0xDFFF).contains(&cp) => 0xFFFD,
+        cp => cp,
+    };
+    char::from_u32(cp).unwrap_or('\u{FFFD}')
+}
+
+/// Decodifica referências de caracteres HTML5 (WHATWG), em texto ou atributo.
+fn decode_entities(input: &str, in_attr: bool) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
-    while i < chars.len() {
-        if chars[i] != '&' {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let mut j = i + 1;
-        while j < chars.len() && chars[j] != ';' && j - i < 12 {
-            j += 1;
-        }
-        if j >= chars.len() || chars[j] != ';' {
-            out.push('&');
-            i += 1;
-            continue;
-        }
-        let entity: String = chars[i + 1..j].iter().collect();
-        let replacement = if let Some(hex) = entity
-            .strip_prefix("#x")
-            .or_else(|| entity.strip_prefix("#X"))
-        {
-            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
-        } else if let Some(dec) = entity.strip_prefix('#') {
-            dec.parse::<u32>().ok().and_then(char::from_u32)
-        } else {
-            match entity.as_str() {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                "nbsp" => Some('\u{00A0}'),
-                _ => None,
-            }
-        };
-        if let Some(ch) = replacement {
+    while i < input.len() {
+        let rest = &input[i..];
+        if !rest.starts_with('&') {
+            let ch = rest.chars().next().unwrap_or('&');
             out.push(ch);
-            i = j + 1;
+            i += ch.len_utf8();
+            continue;
+        }
+        let after = &rest[1..];
+        // Referência numérica: &#...; ou &#x...; (o `;` é opcional).
+        if let Some(num_rest) = after.strip_prefix('#') {
+            let (hex, digits) = if let Some(h) = num_rest
+                .strip_prefix('x')
+                .or_else(|| num_rest.strip_prefix('X'))
+            {
+                (true, h)
+            } else {
+                (false, num_rest)
+            };
+            let end = digits
+                .find(|c: char| {
+                    if hex {
+                        !c.is_ascii_hexdigit()
+                    } else {
+                        !c.is_ascii_digit()
+                    }
+                })
+                .unwrap_or(digits.len());
+            if end > 0 {
+                let val = &digits[..end];
+                let cp = if hex {
+                    u32::from_str_radix(val, 16).unwrap_or(0x110000)
+                } else {
+                    val.parse::<u32>().unwrap_or(0x110000)
+                };
+                out.push(numeric_char_ref(cp));
+                let mut next = end;
+                if digits[end..].starts_with(';') {
+                    next += 1;
+                }
+                i += 2 + usize::from(hex) + next;
+                continue;
+            }
+        }
+        // Referência nomeada: maior correspondência possível na tabela WHATWG.
+        let max = entities::MAX_ENTITY_LEN.min(after.len());
+        let mut matched: Option<(usize, &'static str)> = None;
+        for len in (1..=max).rev() {
+            if after.is_char_boundary(len)
+                && let Some(repl) = entities::named_entity(&after[..len])
+            {
+                matched = Some((len, repl));
+                break;
+            }
+        }
+        if let Some((len, repl)) = matched {
+            let semi = after[..len].ends_with(';');
+            let following = after[len..].chars().next();
+            // Em atributos, entidades legadas sem `;` não são decodificadas se
+            // seguidas de `=` ou de um caractere alfanumérico ASCII.
+            if in_attr && !semi && following.is_some_and(|c| c == '=' || c.is_ascii_alphanumeric())
+            {
+                out.push('&');
+                i += 1;
+                continue;
+            }
+            out.push_str(repl);
+            i += 1 + len;
         } else {
             out.push('&');
             i += 1;
@@ -265,7 +314,7 @@ fn tokenize(input: &str) -> Vec<Token> {
                 text.push(chars[i]);
                 i += 1;
             }
-            tokens.push(Token::Text(decode_entities(&text)));
+            tokens.push(Token::Text(decode_entities(&text, false)));
             continue;
         }
 
@@ -278,6 +327,21 @@ fn tokenize(input: &str) -> Vec<Token> {
             }
             i = (i + 3).min(chars.len());
             tokens.push(Token::Comment(comment));
+            continue;
+        }
+
+        // CDATA fora de contexto estrangeiro é um comentário "bogus" WHATWG.
+        if starts_with_at(&chars, i, "<![CDATA[") {
+            i += 9;
+            let mut content = String::from("[CDATA[");
+            while i < chars.len() && chars[i] != '>' {
+                content.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            tokens.push(Token::Comment(content));
             continue;
         }
 
@@ -384,7 +448,7 @@ fn tokenize(input: &str) -> Vec<Token> {
                 }
             }
             if !attrs.iter().any(|(k, _)| k == &attr_name) {
-                attrs.push((attr_name, decode_entities(&value)));
+                attrs.push((attr_name, decode_entities(&value, true)));
             }
         }
 
@@ -634,5 +698,21 @@ mod tests {
     fn numeric_entities() {
         let doc = parse("<p>&#65;&#x42;&#x1F600;</p>");
         assert_eq!(find(&doc, "p").unwrap().text_content(), "AB😀");
+    }
+
+    #[test]
+    fn whatwg_named_entities_and_legacy_attributes() {
+        // 2231 entidades WHATWG, incluindo correspondência mais longa e non-BMP.
+        let doc = parse("<p>&NotEqualTilde; &copy; &amp</p>");
+        assert_eq!(
+            find(&doc, "p").unwrap().text_content(),
+            "\u{2242}\u{0338} © &"
+        );
+        // Em atributos, entidade legada sem `;` seguida de `=` ou alfanumérico não decodifica.
+        let doc = parse("<a href='?a=1&copy=2&notit&not'>x</a>");
+        assert_eq!(
+            find(&doc, "a").unwrap().attr("href"),
+            Some("?a=1&copy=2&notit¬")
+        );
     }
 }

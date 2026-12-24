@@ -17,6 +17,7 @@
 //! WebView2 no browser; este crate é o motor próprio em construção.
 
 pub mod dom;
+pub mod entities;
 pub mod font;
 pub mod frame;
 pub mod js;
