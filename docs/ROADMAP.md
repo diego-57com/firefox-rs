@@ -82,8 +82,8 @@ sem WebView2. Primeira substituição real do motor.
 
 ## Fase 6 — JavaScript e DOM bindings
 
-- Integrar motor JS em Rust (ex.: `boa_engine`, `deno_core`/V8)
-- Binding DOM: `document`, `window`, `Element`, eventos
+- ✅ Integrar motor JS em Rust (`boa_engine` 0.22)
+- ✅ Binding DOM base: `document`, `window`, `Element`, eventos, `<script>` inline
 - Event loop, `setTimeout`, microtasks, Promises
 - Web APIs essenciais: `fetch`, `XMLHttpRequest`, `Canvas` (básico)
 
@@ -141,8 +141,9 @@ sem WebView2. Primeira substituição real do motor.
 | Manifest V2/V3, carregamento de pasta, storage | ✅ | Base |
 | `runtime`, `tabs`, `storage.local`, `action`, eventos `tabs.*` | ✅ | Extensões simples |
 | `content_scripts`, `tabs.sendMessage`, `scripting` | parcial | Injeção + mensagens |
-| `webRequest` (bloquear/redirecionar), `webNavigation` | por fazer | uBlock Origin |
-| `contextMenus`, `notifications`, `downloads`, `i18n`, `cookies` | por fazer | Uso geral |
+| `webRequest` (bloquear/redirecionar), `webNavigation` | ✅ | uBlock Origin |
+| `contextMenus`, `notifications`, `downloads`, `i18n` | ✅ | Uso geral |
+| `cookies`, `history`, `bookmarks` | por fazer | Uso geral |
 | XPI (zip), permissões, CSP, `about:addons` completo | por fazer | Instalação real |
 | Compatibilidade com addons.mozilla.org | objetivo final | Ecossistema Firefox |
 

@@ -197,7 +197,7 @@
     position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
     background: #2b2a33; border: 1px solid var(--border); color: var(--text);
     padding: 8px 16px; border-radius: 8px; font-size: 12px;
-    box-shadow: 0 8px 24px rgba(0,0,0,.4); display: none;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4); display: none; cursor: pointer;
   }
 </style>
 </head>
@@ -252,6 +252,7 @@
     <div class="sep"></div>
     <button data-cmd="focus-address"><svg><use href="#fx-shield"/></svg> Focar barra de endereço</button>
     <button data-cmd="show-extensions"><svg><use href="#fx-menu"/></svg> Extensões e temas</button>
+    <div id="ext-menu-items"></div>
     <div class="hint">Firefox RS · WebExtensions em curso</div>
   </div>
 
@@ -288,12 +289,21 @@
   var extCount = document.getElementById('ext-count');
   var toastTimer = null;
 
-  function showToast(text) {
+  function showToast(text, notifId, notifExt) {
     toast.textContent = text;
+    toast.dataset.notifId = notifId || '';
+    toast.dataset.notifExt = notifExt || '';
     toast.style.display = 'block';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.style.display = 'none'; }, 2200);
   }
+
+  toast.addEventListener('click', function () {
+    if (toast.dataset.notifId) {
+      send({ cmd: 'notification-click', id: toast.dataset.notifId, extId: toast.dataset.notifExt });
+    }
+    toast.style.display = 'none';
+  });
 
   window.__fx = {
     applyState: function (next) {
@@ -382,6 +392,17 @@
       row.appendChild(btn);
       extList.appendChild(row);
     });
+
+    var items = document.getElementById('ext-menu-items');
+    items.innerHTML = '';
+    (state.menuItems || []).forEach(function (item) {
+      var btn = document.createElement('button');
+      btn.dataset.cmd = 'context-menu-click';
+      btn.dataset.id = item.id;
+      btn.dataset.extId = item.extId;
+      btn.textContent = item.title;
+      items.appendChild(btn);
+    });
   }
 
   document.addEventListener('click', function (e) {
@@ -392,12 +413,14 @@
     }
     var cmd = target.dataset.cmd;
     if (cmd === 'close-tab') e.stopPropagation();
-    send({
-      cmd: cmd,
-      id: target.dataset.cmd === 'toggle-extension'
-        ? target.dataset.id
-        : (target.dataset.id ? Number(target.dataset.id) : undefined)
-    });
+    var payload = { cmd: cmd };
+    if (cmd === 'toggle-extension' || cmd === 'context-menu-click') {
+      payload.id = target.dataset.id;
+      if (cmd === 'context-menu-click') payload.extId = target.dataset.extId;
+    } else if (target.dataset.id) {
+      payload.id = Number(target.dataset.id);
+    }
+    send(payload);
     if (menu.classList.contains('open')) menu.classList.remove('open');
     if (cmd === 'show-extensions') extPanel.classList.add('open');
     if (cmd === 'hide-extensions') extPanel.classList.remove('open');

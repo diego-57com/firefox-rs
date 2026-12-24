@@ -1,15 +1,22 @@
-//! PresShell: coordena DOM, StyleSet, FrameTree e DisplayList.
+//! PresShell: coordena DOM, JS, StyleSet, FrameTree e DisplayList.
 //! Equivalente ao `nsPresShell` do Gecko — o ponto central de um documento.
 
-use crate::dom::{Dom, NodeId, NodeKind};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::dom::{Dom, NodeId};
 use crate::font::FontBook;
 use crate::frame::FrameTree;
+use crate::js::JsRuntime;
 use crate::paint::{DisplayItem, display_list_with_fonts, rasterize, save_png};
 use crate::parser;
 use crate::style::{Stylesheet, parse as parse_css};
 
+pub type DomRef = Rc<RefCell<Dom>>;
+
 pub struct PresShell {
-    pub dom: Dom,
+    pub dom: DomRef,
+    pub js: JsRuntime,
     pub sheet: Stylesheet,
     pub frames: FrameTree,
     pub display_list: Vec<DisplayItem>,
@@ -22,12 +29,14 @@ pub struct PresShell {
 impl PresShell {
     pub fn new(html: &str, css: &str, viewport: f32) -> Self {
         let dom = Dom::from_parser(&parser::parse(html));
+        let js = JsRuntime::new(dom);
         let sheet = parse_css(css);
-        let frames = FrameTree::reflow(&dom, &sheet, viewport);
         let fonts = FontBook::system();
-        let display_list = Self::build_display_list(&frames, &fonts);
+        let frames = FrameTree::reflow(&js.dom().borrow(), &sheet, viewport);
+        let display_list = display_list_with_fonts(&frames.to_layout_box(frames.root), &fonts);
         Self {
-            dom,
+            dom: js.dom(),
+            js,
             sheet,
             frames,
             display_list,
@@ -42,9 +51,9 @@ impl PresShell {
         display_list_with_fonts(&frames.to_layout_box(frames.root), fonts)
     }
 
-    /// Reflow completo (usado no carregamento inicial ou alteração de folha).
+    /// Reflow completo (carregamento inicial ou alteração de folha).
     pub fn reflow(&mut self) {
-        self.frames = FrameTree::reflow(&self.dom, &self.sheet, self.viewport);
+        self.frames = FrameTree::reflow(&self.dom.borrow(), &self.sheet, self.viewport);
         self.display_list = Self::build_display_list(&self.frames, &self.fonts);
         self.dirty = false;
         self.reflow_count += 1;
@@ -82,23 +91,33 @@ impl PresShell {
         self.ensure_reflow();
     }
 
-    /// Despacha um evento DOM e marca o layout para reflow (event → style → layout → paint).
+    /// Executa `<script>` inline e faz reflow se o DOM mudou.
+    pub fn run_scripts(&mut self) -> usize {
+        let ran = self.js.run_document_scripts();
+        if ran > 0 {
+            self.reflow();
+        }
+        ran
+    }
+
+    /// Despacha um evento DOM (Rust + JS) e faz reflow (event → style → layout → paint).
     pub fn dispatch_event(&mut self, target: NodeId, kind: &str, bubbles: bool) {
-        self.dom.dispatch_event(target, kind, bubbles, None);
+        self.dom.borrow().dispatch_event(target, kind, bubbles, None);
+        self.js.dispatch_dom_event(target, kind);
         self.mark_dirty();
         self.ensure_reflow();
     }
 
     pub fn document_title(&self) -> Option<String> {
-        let title = self.dom.query_selector("title")?;
-        match self.dom.kind(title) {
-            NodeKind::Text(t) => Some(t.clone()),
-            _ => self
-                .dom
+        let dom = self.dom.borrow();
+        let title = dom.query_selector("title")?;
+        match dom.kind(title) {
+            crate::dom::NodeKind::Text(t) => Some(t.clone()),
+            _ => dom
                 .children(title)
                 .first()
-                .and_then(|&c| match self.dom.kind(c) {
-                    NodeKind::Text(t) => Some(t.clone()),
+                .and_then(|&c| match dom.kind(c) {
+                    crate::dom::NodeKind::Text(t) => Some(t.clone()),
                     _ => None,
                 }),
         }
@@ -144,9 +163,11 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let mut shell = PresShell::new("<div><button>ok</button></div>", "button { height: 40px; }", 800.0);
         let hits = Arc::new(Mutex::new(0));
-        let btn = shell.dom.query_selector("button").unwrap();
-        let h = hits.clone();
-        shell.dom.add_event_listener(btn, "click", move |_| *h.lock().unwrap() += 1);
+        let btn = shell.dom.borrow().query_selector("button").unwrap();
+        {
+            let h = hits.clone();
+            shell.dom.borrow_mut().add_event_listener(btn, "click", move |_| *h.lock().unwrap() += 1);
+        }
         let count = shell.reflow_count();
         shell.dispatch_event(btn, "click", true);
         assert_eq!(*hits.lock().unwrap(), 1);
@@ -161,5 +182,20 @@ mod tests {
         shell.set_stylesheet("p { width: 300px; }");
         assert_eq!(shell.reflow_count(), before + 1);
         assert!((shell.frames.find_by_name("p").unwrap().width - 300.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn scripts_and_js_events_work_in_shell() {
+        let mut shell = PresShell::new(
+            "<html><head><title>Inicial</title></head><body><button id='b'>ok</button><script>document.title='Carregado';</script></body></html>",
+            "",
+            800.0,
+        );
+        assert_eq!(shell.run_scripts(), 1);
+        assert_eq!(shell.document_title().as_deref(), Some("Carregado"));
+        shell.js.execute("document.querySelector('#b').addEventListener('click', function(){ document.title='Clicado'; });").unwrap();
+        let btn = shell.dom.borrow().query_selector("#b").unwrap();
+        shell.dispatch_event(btn, "click", true);
+        assert_eq!(shell.document_title().as_deref(), Some("Clicado"));
     }
 }

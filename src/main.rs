@@ -6,6 +6,7 @@
 //! A Interface é HTML/CSS/JS desenhada para imitar o Firefox e comunica com o
 //! Rust por IPC (`window.ipc.postMessage`).
 
+use gecko::net::ResourceLoader;
 use serde_json::{Value, json};
 use tao::{
     event::{Event, WindowEvent},
@@ -112,6 +113,9 @@ struct Browser {
     data_dir: PathBuf,
     extensions: Vec<ExtensionRuntime>,
     web_request_rules: Vec<extensions::WebRequestRule>,
+    context_menus: Vec<extensions::MenuItem>,
+    notifications: Vec<extensions::Notification>,
+    next_download_id: u64,
     content_init: String,
 }
 
@@ -211,6 +215,9 @@ impl Browser {
             "canForward": can_forward,
             "loading": loading,
             "extensions": extensions,
+            "menuItems": self.context_menus.iter().map(|m| json!({
+                "id": m.id, "extId": m.ext_id, "title": m.title
+            })).collect::<Vec<Value>>(),
         });
 
         let js = format!(
@@ -562,6 +569,105 @@ impl Browser {
                 }
                 Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
             }
+            "contextMenus.create" => {
+                let id = args["id"].as_str().unwrap_or("").to_string();
+                let title = args["title"].as_str().unwrap_or(&id).to_string();
+                self.context_menus.retain(|m| !(m.ext_id == source_id && m.id == id));
+                self.context_menus.push(extensions::MenuItem {
+                    ext_id: source_id,
+                    id: id.clone(),
+                    title,
+                });
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(id), None);
+                self.sync_ui();
+            }
+            "contextMenus.remove" => {
+                let id = args["id"].as_str().unwrap_or("");
+                self.context_menus.retain(|m| !(m.ext_id == source_id && m.id == id));
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+                self.sync_ui();
+            }
+            "contextMenus.removeAll" => {
+                self.context_menus.retain(|m| m.ext_id != source_id);
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
+                self.sync_ui();
+            }
+            "downloads.download" => {
+                let url = args["url"].as_str().unwrap_or("").to_string();
+                let filename = args["filename"]
+                    .as_str()
+                    .map(|s| s.replace(&['/', '\\', ':'][..], "_"))
+                    .unwrap_or_else(|| {
+                        url.rsplit('/').next().unwrap_or("download.bin").to_string()
+                    });
+                let download_id = self.next_download_id;
+                self.next_download_id += 1;
+                let dir = std::env::var("USERPROFILE")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| std::env::temp_dir())
+                    .join("Downloads");
+                let target = dir.join(&filename);
+                let loader = gecko::net::NetworkLoader::new();
+                let result = loader.load(&url).and_then(|res| {
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    std::fs::write(&target, &res.body).map_err(|e| e.to_string())
+                });
+                match result {
+                    Ok(()) => {
+                        let info = json!({ "id": download_id, "url": url, "filename": target.to_string_lossy() });
+                        self.notify_extensions("downloads.onCreated", info.clone());
+                        self.notify_extensions("downloads.onCompleted", json!({ "id": download_id, "filePath": target.to_string_lossy(), "state": "complete" }));
+                        Self::reply_ext(&self.extensions[idx].view, &call_id, json!(download_id), None);
+                    }
+                    Err(e) => Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some(e.as_str())),
+                }
+            }
+            "notifications.create" => {
+                let mut id = args["id"].as_str().unwrap_or("").to_string();
+                if id.is_empty() {
+                    id = format!("notif-{}", self.notifications.len() + 1);
+                }
+                let title = args["title"].as_str().unwrap_or("").to_string();
+                let message = args["message"].as_str().unwrap_or("").to_string();
+                self.notifications.retain(|n| !(n.ext_id == source_id && n.id == id));
+                self.notifications.push(extensions::Notification {
+                    ext_id: source_id.clone(),
+                    id: id.clone(),
+                    title: title.clone(),
+                    message: message.clone(),
+                });
+                let text = if title.is_empty() { message } else { format!("{title}: {message}") };
+                let js = format!(
+                    "showToast({}, {}, {});",
+                    json!(text),
+                    json!(id),
+                    json!(source_id)
+                );
+                let _ = self.chrome.evaluate_script(&js);
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(id), None);
+            }
+            "notifications.clear" => {
+                let id = args["id"].as_str().unwrap_or("");
+                let before = self.notifications.len();
+                self.notifications.retain(|n| !(n.ext_id == source_id && n.id == id));
+                let removed = self.notifications.len() < before;
+                self.notify_extensions("notifications.onClosed", json!(id));
+                Self::reply_ext(&self.extensions[idx].view, &call_id, json!(removed), None);
+            }
+            "notifications.getAll" => {
+                let all: serde_json::Map<String, Value> = self
+                    .notifications
+                    .iter()
+                    .filter(|n| n.ext_id == source_id)
+                    .map(|n| {
+                        (
+                            n.id.clone(),
+                            json!({ "title": n.title, "message": n.message, "type": "basic" }),
+                        )
+                    })
+                    .collect();
+                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Object(all), None);
+            }
             "i18n.getMessage" => {
                 let key = args["key"].as_str().unwrap_or("");
                 Self::reply_ext(&self.extensions[idx].view, &call_id, json!(key), None);
@@ -804,6 +910,26 @@ impl Browser {
                     self.load_extension(Path::new(path));
                 }
             }
+            "context-menu-click" => {
+                let id = msg["id"].as_str().unwrap_or("");
+                let ext_id = msg["extId"].as_str().unwrap_or("");
+                if let Some(ext) = self.extensions.iter().find(|e| e.id == ext_id) {
+                    let js = format!(
+                        "if (window.__fxExt) window.__fxExt.menuClicked({}, {{}}, {});",
+                        json!(id),
+                        self.tab_json(self.active)
+                    );
+                    let _ = ext.view.evaluate_script(&js);
+                    self.notify_extensions(
+                        "contextMenus.onClicked",
+                        json!({ "menuItemId": id, "tab": self.tab_json(self.active) }),
+                    );
+                }
+            }
+            "notification-click" => {
+                let id = msg["id"].as_str().unwrap_or("");
+                self.notify_extensions("notifications.onClicked", json!(id));
+            }
             "toggle-extension" => {
                 if let Some(id) = msg["id"].as_str() {
                     if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == id) {
@@ -975,6 +1101,9 @@ fn main() {
         data_dir,
         extensions: Vec::new(),
         web_request_rules: Vec::new(),
+        context_menus: Vec::new(),
+        notifications: Vec::new(),
+        next_download_id: 1,
         content_init: CONTENT_INIT.to_string(),
     };
 

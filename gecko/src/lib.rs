@@ -19,6 +19,7 @@
 pub mod dom;
 pub mod font;
 pub mod frame;
+pub mod js;
 pub mod layout;
 pub mod net;
 pub mod paint;
@@ -35,13 +36,14 @@ pub struct GeckoEngine {
 
 impl GeckoEngine {
     pub fn new(html: &str, css: &str, viewport: f32) -> Self {
-        Self {
-            shell: PresShell::new(html, css, viewport),
-        }
+        let mut shell = PresShell::new(html, css, viewport);
+        shell.run_scripts();
+        Self { shell }
     }
 
     pub fn load_document(&mut self, html: &str, css: &str, viewport: f32) {
         self.shell = PresShell::new(html, css, viewport);
+        self.shell.run_scripts();
     }
 
     pub fn reflow(&mut self) {

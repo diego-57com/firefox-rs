@@ -239,7 +239,13 @@ pub fn shim_js(ext_id: &str, manifest_json: &str) -> String {
               hasListener: function (fn) {{ return (listeners[name] || []).indexOf(fn) >= 0; }} }};
   }}
 
+  const menuHandlers = {{}};
+
   window.__fxExt = {{
+    menuClicked: function (id, info, tab) {{
+      const fn = menuHandlers[id];
+      if (fn) {{ try {{ fn(info, tab); }} catch (e) {{ console.error('[fx-ext]', e); }} }}
+    }},
     deliver: function (id, result, error) {{
       const p = pending.get(id);
       if (!p) return;
@@ -306,6 +312,37 @@ pub fn shim_js(ext_id: &str, manifest_json: &str) -> String {
       executeScript: function (p) {{ return call('scripting.executeScript', p); }},
       insertCSS: function (p) {{ return call('scripting.insertCSS', p); }}
     }},
+    contextMenus: {{
+      create: function (p) {{
+        if (typeof p.onClick === 'function') menuHandlers[p.id || p.title] = p.onClick;
+        return call('contextMenus.create', {{ id: p.id || p.title, title: p.title, contexts: p.contexts }});
+      }},
+      remove: function (id) {{ delete menuHandlers[id]; return call('contextMenus.remove', {{ id: id }}); }},
+      removeAll: function () {{
+        Object.keys(menuHandlers).forEach(function (k) {{ delete menuHandlers[k]; }});
+        return call('contextMenus.removeAll', {{}});
+      }},
+      onClicked: eventObj('contextMenus.onClicked')
+    }},
+    downloads: {{
+      download: function (p) {{ return call('downloads.download', p); }},
+      onCreated: eventObj('downloads.onCreated'),
+      onComplete: eventObj('downloads.onCompleted')
+    }},
+    notifications: {{
+      create: function (id, options) {{
+        if (typeof id === 'object' && id !== null) {{ options = id; id = ''; }}
+        var o = options || {{}};
+        return call('notifications.create', {{
+          id: id || '', title: o.title || '', message: o.message || '',
+          type: o.type || 'basic', iconUrl: o.iconUrl || ''
+        }});
+      }},
+      clear: function (id) {{ return call('notifications.clear', {{ id: id || '' }}); }},
+      getAll: function () {{ return call('notifications.getAll', {{}}); }},
+      onClicked: eventObj('notifications.onClicked'),
+      onClosed: eventObj('notifications.onClosed')
+    }},
     i18n: {{
       getMessage: function (key) {{ return call('i18n.getMessage', {{ key: key }}); }}
     }},
@@ -318,6 +355,23 @@ pub fn shim_js(ext_id: &str, manifest_json: &str) -> String {
 }})();
 "#
     )
+}
+
+/// Item de menu de contexto registado por uma extensão.
+#[derive(Debug, Clone)]
+pub struct MenuItem {
+    pub ext_id: String,
+    pub id: String,
+    pub title: String,
+}
+
+/// Notificação criada por uma extensão.
+#[derive(Debug, Clone)]
+pub struct Notification {
+    pub ext_id: String,
+    pub id: String,
+    pub title: String,
+    pub message: String,
 }
 
 /// Regra de bloqueio/redirecionamento de `webRequest`.

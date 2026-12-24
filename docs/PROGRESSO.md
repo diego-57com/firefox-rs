@@ -128,13 +128,34 @@
 - 47 testes no workspace, zero warnings
 - Percentagem do Firefox completo: ~13% → ~16%
 
+## 2026-12-23 / 24 — Fase 6 (início): JS no Gecko + `contextMenus`/`downloads`/`notifications` ✅
+
+- `gecko/src/js.rs`: runtime JavaScript com `boa_engine` 0.22 e bindings DOM
+  partilhados com o Rust (`Rc<RefCell<Dom>>`):
+  `document.title`, `document.querySelector`, `Element.tagName`,
+  `textContent`, `getAttribute`, `setAttribute`, `addEventListener`,
+  execução de `<script>` inline e despacho de eventos com bubbling
+- `gecko/src/dom.rs`: `append_element`, `append_text`, `set_title_text`
+  (cria `<head><title>` quando ausente), usados pelos bindings JS
+- `gecko/src/pres_shell.rs` + `lib.rs`: `PresShell` integra `JsRuntime`;
+  `GeckoEngine::new` / `load_document` executam `<script>` e fazem Reflow
+- `src/extensions.rs` + `main.rs` + `ui/chrome.html`: `contextMenus`
+  (`create`/`remove`/`removeAll`/`onClicked` com itens no menu da UI),
+  `downloads` (`download` via `NetworkLoader`, `onCreated`/`onCompleted`),
+  `notifications` (`create`/`clear`/`getAll`/`onClicked`/`onClosed` com toast)
+- Bug corrigido: empréstimo `RefCell` sobreposto no setter de `document.title`;
+  clique de item de menu convertia o id para número e não enviava `extId`
+- Verificado visualmente: `--render` aplicou classe definida por JS e tokens
+  Proton (`#1c1b22`, `#ff7139`) em PNG 100% Rust (sem WebView2)
+- 51 testes no workspace, zero warnings
+- Percentagem do Firefox completo: ~16% → ~19%
+
 ## Próximos passos
 
-- `gecko`: grid, tabelas, `position`, JS (SpiderMonkey-equivalente)
+- `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises
+- `gecko`: grid, tabelas, `position`, event loop / hit-testing
 - `gecko/net`: HTTP/2, cache em disco, CORS, HSTS
-- Extensões: `contextMenus`, `downloads`, `notifications`, XPI (zip)
-- `contextMenus`, `notifications`, `downloads`, `scripting`, XPI/zip
+- Extensões: XPI (zip), `cookies`, `history`, `bookmarks`
 - Fase 2: mais tree construction, html5lib-tests
-- Fase 4: flexbox, inline layout completo, margin collapse
-- Fase 5: fontes reais, compositor
-- Fase 6: motor JavaScript + bindings DOM
+- Fase 4: inline layout completo, margin collapse
+- Fase 5: compositor, aceleração GPU

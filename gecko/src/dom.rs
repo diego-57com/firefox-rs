@@ -102,6 +102,64 @@ impl Dom {
         }
     }
 
+    /// Substitui o conteúdo de um nó de texto (usado pelos bindings JS).
+    pub fn replace_text(&mut self, id: NodeId, text: String) {
+        if matches!(self.nodes[id], NodeKind::Text(_)) {
+            self.nodes[id] = NodeKind::Text(text);
+        }
+    }
+
+    /// Define/remove um atributo de um elemento.
+    pub fn set_attr(&mut self, id: NodeId, name: String, value: String) {
+        if let NodeKind::Element { attrs, .. } = &mut self.nodes[id] {
+            attrs.insert(name, value);
+        }
+    }
+
+    /// Cria e anexa um elemento a um nó pai, devolvendo o seu `NodeId`.
+    pub fn append_element(&mut self, parent: NodeId, tag: &str) -> NodeId {
+        let id = self.nodes.len();
+        self.nodes.push(NodeKind::Element {
+            tag: tag.to_string(),
+            attrs: Default::default(),
+        });
+        self.parent.push(Some(parent));
+        self.children.push(Vec::new());
+        self.children[parent].push(id);
+        id
+    }
+
+    /// Cria e anexa um nó de texto a um nó pai, devolvendo o seu `NodeId`.
+    pub fn append_text(&mut self, parent: NodeId, text: &str) -> NodeId {
+        let id = self.nodes.len();
+        self.nodes.push(NodeKind::Text(text.to_string()));
+        self.parent.push(Some(parent));
+        self.children.push(Vec::new());
+        self.children[parent].push(id);
+        id
+    }
+
+    /// Define o título do documento, criando `<head><title>` se não existir.
+    pub fn set_title_text(&mut self, text: String) {
+        let title = match self.query_selector("title") {
+            Some(id) => id,
+            None => {
+                let head = match self.query_selector("head") {
+                    Some(id) => id,
+                    None => self.append_element(self.root, "head"),
+                };
+                self.append_element(head, "title")
+            }
+        };
+        if let Some(&child) = self.children[title].first() {
+            if matches!(self.nodes[child], NodeKind::Text(_)) {
+                self.nodes[child] = NodeKind::Text(text);
+                return;
+            }
+        }
+        self.append_text(title, &text);
+    }
+
     /// Cadeia de ancestrais do nó (inclusive), do raiz até ao alvo.
     pub fn ancestor_chain(&self, id: NodeId) -> Vec<NodeId> {
         let mut chain = Vec::new();

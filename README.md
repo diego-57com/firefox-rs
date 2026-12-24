@@ -9,16 +9,16 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 | Subsistema | Cobertura aproximada |
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
-| WebExtensions (APIs, eventos, `webRequest`, `scripting`) | ~22% |
-| Gecko: HTML/DOM | ~15% |
+| WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
+| Gecko: HTML/DOM | ~18% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
-| Gecko: JavaScript | 0% (provisório via WebView2) |
+| Gecko: JavaScript (`boa_engine` + bindings DOM, `<script>` inline) | ~4% |
 | Gecko: Rede / cache / cookies (HTTP HTTPS, cache, CookieJar) | ~8% |
 | Gecko: compositor / GPU / a11y | 0% (provisório via WebView2) |
-| **Total do Firefox completo** | **~16%** |
-| **Browser utilizável hoje (com WebView2)** | **~42%** |
+| **Total do Firefox completo** | **~19%** |
+| **Browser utilizável hoje (com WebView2)** | **~45%** |
 
 ## O que já funciona
 
@@ -63,7 +63,10 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - Reflow incremental, flexbox, fluxo inline, `FontBook`
 - `ResourceLoader` (memória e ficheiros locais), base para rede/cache
 - `net`: HTTP/HTTPS (`ureq`), cache HTTP, `CookieJar`, `NetworkLoader`
-- 47 testes no workspace (`cargo test --workspace`)
+- `js`: runtime JavaScript (`boa_engine`) + bindings DOM (`document`, `window`,
+  `querySelector`, `textContent`, `getAttribute`/`setAttribute`,
+  `addEventListener`, `document.title`), execução de `<script>` inline
+- 51 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
@@ -80,6 +83,7 @@ firefox-rs/                  # workspace Cargo
 │   │   ├── frame.rs         # Árvore de Frames (nsIFrame) + Reflow
 │   │   ├── pres_shell.rs    # PresShell (coordena DOM→Style→Reflow→Paint)
 │   │   ├── font.rs          # FontBook + rasterização de glifos (fontdue)
+│   │   ├── js.rs            # Runtime JS (Boa) + bindings DOM
 │   │   ├── paint.rs         # DisplayList + rasterizador RGBA/PNG
 │   │   └── net.rs           # ResourceLoader (memória/ficheiros)
 │   └── tests/               # Integração do motor
@@ -111,6 +115,8 @@ em Rust:
 - Storage persistente por extensão em `%LOCALAPPDATA%\FirefoxRS\extensions\<id>\storage.json`
 - `webRequest.onBeforeRequest/onCompleted` + bloqueio/redirecionamento declarativo
 - `scripting.executeScript` / `insertCSS`
+- `contextMenus.create/remove/removeAll/onClicked`, `downloads.download/onCreated/onCompleted`,
+  `notifications.create/clear/getAll/onClicked/onClosed`
 - Painel "Extensões e temas" no menu (listar, ativar/desativar, carregar pasta)
 - Carregamento por CLI: `firefox-rs.exe --load-extension <pasta>`
 - Extensão de exemplo funcional: `examples/hello-ext/`
@@ -170,5 +176,5 @@ São embutidos no HTML via `src/icons.rs`.
 
 ## Licença
 
-Código próprio. Dependências: MIT/Apache-2.0 (`tao`, `wry`, `serde_json`, `png`).
+Código próprio. Dependências: MIT/Apache-2.0 (`tao`, `wry`, `serde_json`, `png`, `boa_engine`).
 Ícones oficiais Mozilla: MPL-2.0 (`assets/icons/LICENSE.md`).
