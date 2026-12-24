@@ -167,9 +167,15 @@ pub fn read_extension_file(root_dir: &Path, rel: &str) -> Option<String> {
     std::fs::read_to_string(canonical).ok()
 }
 
+/// Funções puras partilhadas pelo shim (verificáveis com `rust-anything`).
+const API_HELPERS: &str = include_str!("../ui/api-helpers.js");
+
 /// Gera o HTML do background da extensão com o shim + scripts do manifesto.
 pub fn background_html(ext: &Extension) -> String {
-    let shim = shim_js(&ext.id, &ext.manifest.raw.to_string());
+    let shim = format!(
+        "<script>var exports = {{}};</script>\n<script>{API_HELPERS}</script>\n<script>globalThis.__fxApiHelpers = exports;</script>\n<script>{}</script>",
+        shim_js(&ext.id, &ext.manifest.raw.to_string())
+    );
     let mut body = String::new();
     for script in &ext.manifest.background_scripts {
         if let Some(code) = read_extension_file(&ext.path, script) {
@@ -194,7 +200,9 @@ pub fn content_script_init(ext: &Extension) -> Option<String> {
         return None;
     }
     let shim = shim_js(&ext.id, &ext.manifest.raw.to_string());
-    let mut code = String::from("(function(){\n");
+    let mut code = String::from("(function(){\nvar exports = {};\n");
+    code.push_str(API_HELPERS);
+    code.push_str("\nglobalThis.__fxApiHelpers = exports;\n");
     code.push_str(&shim);
     for decl in &ext.manifest.content_scripts {
         for js in &decl.js {
@@ -209,158 +217,12 @@ pub fn content_script_init(ext: &Extension) -> Option<String> {
 }
 
 /// Shim JS que expõe `browser.*` e `chrome.*` sobre o IPC do wry.
+/// O template está em `ui/ext-shim.js` para permitir análise e verificação
+/// diferencial com `rust-anything`.
 pub fn shim_js(ext_id: &str, manifest_json: &str) -> String {
-    let ext_id = json!(ext_id).to_string();
-    let manifest_json = json!(manifest_json).to_string();
-    format!(
-        r#"
-(function () {{
-  const ID = {ext_id};
-  const MANIFEST = JSON.parse({manifest_json});
-  const pending = new Map();
-  const listeners = {{}};
-  let seq = 1;
-
-  function call(api, args) {{
-    return new Promise(function (resolve, reject) {{
-      const id = seq++;
-      pending.set(id, {{ resolve: resolve, reject: reject }});
-      try {{
-        window.ipc.postMessage(JSON.stringify({{
-          source: 'extension', extId: ID, callId: id, api: api, args: args || {{}}
-        }}));
-      }} catch (e) {{ pending.delete(id); reject(e); }}
-    }});
-  }}
-
-  function addListener(name, fn) {{
-    (listeners[name] = listeners[name] || []).push(fn);
-  }}
-  function removeListener(name, fn) {{
-    listeners[name] = (listeners[name] || []).filter(function (f) {{ return f !== fn; }});
-  }}
-  function eventObj(name) {{
-    return {{ addListener: function (fn) {{ addListener(name, fn); }},
-              removeListener: function (fn) {{ removeListener(name, fn); }},
-              hasListener: function (fn) {{ return (listeners[name] || []).indexOf(fn) >= 0; }} }};
-  }}
-
-  const menuHandlers = {{}};
-
-  window.__fxExt = {{
-    menuClicked: function (id, info, tab) {{
-      const fn = menuHandlers[id];
-      if (fn) {{ try {{ fn(info, tab); }} catch (e) {{ console.error('[fx-ext]', e); }} }}
-    }},
-    deliver: function (id, result, error) {{
-      const p = pending.get(id);
-      if (!p) return;
-      pending.delete(id);
-      if (error) p.reject(new Error(error)); else p.resolve(result);
-    }},
-    event: function (name, payload) {{
-      (listeners[name] || []).slice().forEach(function (fn) {{
-        try {{ fn(payload); }} catch (e) {{ console.error('[fx-ext]', name, e); }}
-      }});
-    }}
-  }};
-
-  const api = {{
-    runtime: {{
-      id: ID,
-      getManifest: function () {{ return Promise.resolve(MANIFEST); }},
-      getURL: function (p) {{ return 'moz-extension://' + ID + '/' + String(p).replace(/^\//, ''); }},
-      sendMessage: function (msg) {{ return call('runtime.sendMessage', {{ message: msg }}); }},
-      onMessage: eventObj('runtime.onMessage'),
-      onInstalled: eventObj('runtime.onInstalled')
-    }},
-    tabs: {{
-      query: function (q) {{ return call('tabs.query', q || {{}}); }},
-      create: function (p) {{ return call('tabs.create', p || {{}}); }},
-      remove: function (ids) {{ return call('tabs.remove', {{ ids: Array.isArray(ids) ? ids : [ids] }}); }},
-      update: function (id, p) {{ return call('tabs.update', {{ id: id, props: p || {{}} }}); }},
-      sendMessage: function (id, msg) {{ return call('tabs.sendMessage', {{ id: id, message: msg }}); }},
-      onCreated: eventObj('tabs.onCreated'),
-      onRemoved: eventObj('tabs.onRemoved'),
-      onUpdated: eventObj('tabs.onUpdated'),
-      onActivated: eventObj('tabs.onActivated')
-    }},
-    storage: {{
-      local: {{
-        get: function (keys) {{ return call('storage.local.get', {{ keys: keys }}); }},
-        set: function (obj) {{ return call('storage.local.set', {{ values: obj }}); }},
-        remove: function (keys) {{ return call('storage.local.remove', {{ keys: keys }}); }}
-      }}
-    }},
-    action: {{
-      setTitle: function (p) {{ return call('action.setTitle', p); }},
-      setBadgeText: function (p) {{ return call('action.setBadgeText', p); }},
-      onClicked: eventObj('action.onClicked')
-    }},
-    browserAction: {{
-      setTitle: function (p) {{ return call('action.setTitle', p); }},
-      setBadgeText: function (p) {{ return call('action.setBadgeText', p); }},
-      onClicked: eventObj('action.onClicked')
-    }},
-    webNavigation: {{
-      onCommitted: eventObj('webNavigation.onCommitted'),
-      onCompleted: eventObj('webNavigation.onCompleted')
-    }},
-    webRequest: {{
-      onBeforeRequest: eventObj('webRequest.onBeforeRequest'),
-      onBeforeSendHeaders: eventObj('webRequest.onBeforeSendHeaders'),
-      onCompleted: eventObj('webRequest.onCompleted'),
-      onErrorOccurred: eventObj('webRequest.onErrorOccurred'),
-      addBlockingRule: function (p) {{ return call('webRequest.addBlockingRule', p); }},
-      removeBlockingRules: function () {{ return call('webRequest.removeBlockingRules', {{}}); }}
-    }},
-    scripting: {{
-      executeScript: function (p) {{ return call('scripting.executeScript', p); }},
-      insertCSS: function (p) {{ return call('scripting.insertCSS', p); }}
-    }},
-    contextMenus: {{
-      create: function (p) {{
-        if (typeof p.onClick === 'function') menuHandlers[p.id || p.title] = p.onClick;
-        return call('contextMenus.create', {{ id: p.id || p.title, title: p.title, contexts: p.contexts }});
-      }},
-      remove: function (id) {{ delete menuHandlers[id]; return call('contextMenus.remove', {{ id: id }}); }},
-      removeAll: function () {{
-        Object.keys(menuHandlers).forEach(function (k) {{ delete menuHandlers[k]; }});
-        return call('contextMenus.removeAll', {{}});
-      }},
-      onClicked: eventObj('contextMenus.onClicked')
-    }},
-    downloads: {{
-      download: function (p) {{ return call('downloads.download', p); }},
-      onCreated: eventObj('downloads.onCreated'),
-      onComplete: eventObj('downloads.onCompleted')
-    }},
-    notifications: {{
-      create: function (id, options) {{
-        if (typeof id === 'object' && id !== null) {{ options = id; id = ''; }}
-        var o = options || {{}};
-        return call('notifications.create', {{
-          id: id || '', title: o.title || '', message: o.message || '',
-          type: o.type || 'basic', iconUrl: o.iconUrl || ''
-        }});
-      }},
-      clear: function (id) {{ return call('notifications.clear', {{ id: id || '' }}); }},
-      getAll: function () {{ return call('notifications.getAll', {{}}); }},
-      onClicked: eventObj('notifications.onClicked'),
-      onClosed: eventObj('notifications.onClosed')
-    }},
-    i18n: {{
-      getMessage: function (key) {{ return call('i18n.getMessage', {{ key: key }}); }}
-    }},
-    permissions: {{
-      contains: function () {{ return Promise.resolve(true); }}
-    }}
-  }};
-  window.browser = api;
-  window.chrome = api;
-}})();
-"#
-    )
+    include_str!("../ui/ext-shim.js")
+        .replace("__FX_MANIFEST_JSON__", &json!(manifest_json).to_string())
+        .replace("__FX_EXT_ID_JSON__", &json!(ext_id).to_string())
 }
 
 /// Item de menu de contexto registado por uma extensão.

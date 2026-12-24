@@ -1,0 +1,404 @@
+{"fn":"extensionUrl","args":[["a",1],0],"ok":"moz-extension://a,1/0","post":true}
+{"fn":"extensionUrl","args":[true,{"a":"b"}],"ok":"moz-extension://true/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},{"a":{"b":"c"}}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[null,true],"ok":"moz-extension://null/true","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},[]],"ok":"moz-extension://[object Object]/","post":true}
+{"fn":"extensionUrl","args":[[],[]],"ok":"moz-extension:///","post":true}
+{"fn":"extensionUrl","args":[["a",1],"x"],"ok":"moz-extension://a,1/x","post":true}
+{"fn":"extensionUrl","args":[{},[]],"ok":"moz-extension://[object Object]/","post":true}
+{"fn":"extensionUrl","args":[["a",1],true],"ok":"moz-extension://a,1/true","post":true}
+{"fn":"extensionUrl","args":[["a",1],{}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{},"x"],"ok":"moz-extension://[object Object]/x","post":true}
+{"fn":"extensionUrl","args":[null,"x"],"ok":"moz-extension://null/x","post":true}
+{"fn":"extensionUrl","args":[{},{}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[{},true],"ok":"moz-extension://[object Object]/true","post":true}
+{"fn":"extensionUrl","args":["x",[]],"ok":"moz-extension://x/","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},["a",1]],"ok":"moz-extension://[object Object]/a,1","post":true}
+{"fn":"extensionUrl","args":["x",{}],"ok":"moz-extension://x/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"a":"b"}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[null,[]],"ok":"moz-extension://null/","post":true}
+{"fn":"extensionUrl","args":[null,{"a":"b"}],"ok":"moz-extension://null/[object Object]","post":true}
+{"fn":"extensionUrl","args":["x",{"a":{"b":"c"}}],"ok":"moz-extension://x/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},{"a":{"b":"c"}}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},{}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[true,true],"ok":"moz-extension://true/true","post":true}
+{"fn":"extensionUrl","args":[[],{}],"ok":"moz-extension:///[object Object]","post":true}
+{"fn":"extensionUrl","args":["x",{"a":"b"}],"ok":"moz-extension://x/[object Object]","post":true}
+{"fn":"extensionUrl","args":[0,"x"],"ok":"moz-extension://0/x","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"a":{"b":"c"}}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{},null],"ok":"moz-extension://[object Object]/null","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},[]],"ok":"moz-extension://[object Object]/","post":true}
+{"fn":"extensionUrl","args":[null,0],"ok":"moz-extension://null/0","post":true}
+{"fn":"extensionUrl","args":[[],0],"ok":"moz-extension:///0","post":true}
+{"fn":"extensionUrl","args":[0,true],"ok":"moz-extension://0/true","post":true}
+{"fn":"extensionUrl","args":["x",true],"ok":"moz-extension://x/true","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},{"a":"b"}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[[],{"a":{"b":"c"}}],"ok":"moz-extension:///[object Object]","post":true}
+{"fn":"extensionUrl","args":[true,0],"ok":"moz-extension://true/0","post":true}
+{"fn":"extensionUrl","args":[0,{"a":"b"}],"ok":"moz-extension://0/[object Object]","post":true}
+{"fn":"extensionUrl","args":[[],["a",1]],"ok":"moz-extension:///a,1","post":true}
+{"fn":"extensionUrl","args":[["a",1],null],"ok":"moz-extension://a,1/null","post":true}
+{"fn":"extensionUrl","args":[null,["a",1]],"ok":"moz-extension://null/a,1","post":true}
+{"fn":"extensionUrl","args":[true,"x"],"ok":"moz-extension://true/x","post":true}
+{"fn":"extensionUrl","args":[{},["a",1]],"ok":"moz-extension://[object Object]/a,1","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},true],"ok":"moz-extension://[object Object]/true","post":true}
+{"fn":"extensionUrl","args":["x","x"],"ok":"moz-extension://x/x","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},"x"],"ok":"moz-extension://[object Object]/x","post":true}
+{"fn":"extensionUrl","args":[null,null],"ok":"moz-extension://null/null","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},null],"ok":"moz-extension://[object Object]/null","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},null],"ok":"moz-extension://[object Object]/null","post":true}
+{"fn":"extensionUrl","args":[true,null],"ok":"moz-extension://true/null","post":true}
+{"fn":"extensionUrl","args":[0,[]],"ok":"moz-extension://0/","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},{"a":"b"}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":["x",0],"ok":"moz-extension://x/0","post":true}
+{"fn":"extensionUrl","args":[[],true],"ok":"moz-extension:///true","post":true}
+{"fn":"extensionUrl","args":[[],null],"ok":"moz-extension:///null","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},"x"],"ok":"moz-extension://[object Object]/x","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},true],"ok":"moz-extension://[object Object]/true","post":true}
+{"fn":"extensionUrl","args":[{},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[0,{}],"ok":"moz-extension://0/[object Object]","post":true}
+{"fn":"extensionUrl","args":[[],{"a":"b"}],"ok":"moz-extension:///[object Object]","post":true}
+{"fn":"extensionUrl","args":[true,["a",1]],"ok":"moz-extension://true/a,1","post":true}
+{"fn":"extensionUrl","args":[true,{}],"ok":"moz-extension://true/[object Object]","post":true}
+{"fn":"extensionUrl","args":[0,{"a":{"b":"c"}}],"ok":"moz-extension://0/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},["a",1]],"ok":"moz-extension://[object Object]/a,1","post":true}
+{"fn":"extensionUrl","args":[0,null],"ok":"moz-extension://0/null","post":true}
+{"fn":"extensionUrl","args":[true,{"a":{"b":"c"}}],"ok":"moz-extension://true/[object Object]","post":true}
+{"fn":"extensionUrl","args":["x",["a",1]],"ok":"moz-extension://x/a,1","post":true}
+{"fn":"extensionUrl","args":[true,[]],"ok":"moz-extension://true/","post":true}
+{"fn":"extensionUrl","args":[[],"x"],"ok":"moz-extension:///x","post":true}
+{"fn":"extensionUrl","args":[0,0],"ok":"moz-extension://0/0","post":true}
+{"fn":"extensionUrl","args":[null,{}],"ok":"moz-extension://null/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":{"b":"c"}},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[["a",1],[]],"ok":"moz-extension://a,1/","post":true}
+{"fn":"extensionUrl","args":[["a",1],["a",1]],"ok":"moz-extension://a,1/a,1","post":true}
+{"fn":"extensionUrl","args":[null,{"a":{"b":"c"}}],"ok":"moz-extension://null/[object Object]","post":true}
+{"fn":"extensionUrl","args":["x",null],"ok":"moz-extension://x/null","post":true}
+{"fn":"extensionUrl","args":[0,["a",1]],"ok":"moz-extension://0/a,1","post":true}
+{"fn":"extensionUrl","args":[{},{"a":"b"}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{},{"a":{"b":"c"}}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":[{"a":"b"},{}],"ok":"moz-extension://[object Object]/[object Object]","post":true}
+{"fn":"extensionUrl","args":["x","X"],"ok":"moz-extension://x/X","post":true}
+{"fn":"extensionUrl","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[{"extra":{"keep":"v1"}},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[{"extra":{"keep":"v1"},"value":null},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[{"extra":{"keep":"v1"},"value":false},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[{"extra":{"keep":"v1"},"value":0},0],"ok":"moz-extension://[object Object]/0","post":true}
+{"fn":"extensionUrl","args":[[3,1,2],0],"ok":"moz-extension://3,1,2/0","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"extra":{"keep":"v1"}}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"extra":{"keep":"v1"},"value":null}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"extra":{"keep":"v1"},"value":false}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],{"extra":{"keep":"v1"},"value":0}],"ok":"moz-extension://a,1/[object Object]","post":true}
+{"fn":"extensionUrl","args":[["a",1],[3,1,2]],"ok":"moz-extension://a,1/3,1,2","post":true}
+{"fn":"normalizeIds","args":[[]],"ok":[],"post":true}
+{"fn":"normalizeIds","args":[0],"ok":[0],"post":true}
+{"fn":"normalizeIds","args":[{"a":{"b":"c"}}],"ok":[{"a":{"b":"c"}}],"post":true}
+{"fn":"normalizeIds","args":[true],"ok":[true],"post":true}
+{"fn":"normalizeIds","args":[["a",1]],"ok":["a",1],"post":true}
+{"fn":"normalizeIds","args":[{"a":"b"}],"ok":[{"a":"b"}],"post":true}
+{"fn":"normalizeIds","args":["x"],"ok":["x"],"post":true}
+{"fn":"normalizeIds","args":[{}],"ok":[{}],"post":true}
+{"fn":"normalizeIds","args":[null],"ok":[null],"post":true}
+{"fn":"normalizeIds","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"post":true}
+{"fn":"normalizeIds","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"post":true}
+{"fn":"normalizeIds","args":[{"extra":{"keep":"v1"}}],"ok":[{"extra":{"keep":"v1"}}],"post":true}
+{"fn":"normalizeIds","args":[{"extra":{"keep":"v1"},"value":null}],"ok":[{"extra":{"keep":"v1"},"value":null}],"post":true}
+{"fn":"normalizeIds","args":[{"extra":{"keep":"v1"},"value":false}],"ok":[{"extra":{"keep":"v1"},"value":false}],"post":true}
+{"fn":"normalizeIds","args":[{"extra":{"keep":"v1"},"value":0}],"ok":[{"extra":{"keep":"v1"},"value":0}],"post":true}
+{"fn":"normalizeIds","args":[[3,1,2]],"ok":[3,1,2],"post":true}
+{"fn":"menuKey","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"a":"b"}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[["a",1]],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[[]],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[true],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"a":{"b":"c"}}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":["x"],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[0],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[null],"error":"Cannot read properties of null (reading 'id')","error_type":"TypeError","post":true}
+{"fn":"menuKey","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"extra":{"keep":"v1"}}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"extra":{"keep":"v1"},"value":null}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"extra":{"keep":"v1"},"value":false}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[{"extra":{"keep":"v1"},"value":0}],"ok":{"$undefined":true},"post":true}
+{"fn":"menuKey","args":[[3,1,2]],"ok":{"$undefined":true},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,[]],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,{}],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,["a",1]],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",{"a":{"b":"c"}}],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",[]],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",{}],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",{"a":"b"}],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,0],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,{}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",0],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",null],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,{"a":{"b":"c"}}],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",["a",1]],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,"x"],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[null,{"a":"b"}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,null],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":{"b":"c"}},null],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[],"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,true],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},true],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},0],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[0,["a",1]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[["a",1],{"a":{"b":"c"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x",true],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x","x"],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[true,{"a":"b"}],"ok":{"id":true,"title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{},"x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":["x","X"],"ok":{"id":"x","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"extra":{"keep":"v1"}},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"extra":{"keep":"v1"},"value":null},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"extra":{"keep":"v1"},"value":false},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"extra":{"keep":"v1"},"value":0},[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[[3,1,2],[]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"extra":{"keep":"v1"}}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"extra":{"keep":"v1"},"value":null}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"extra":{"keep":"v1"},"value":false}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},{"extra":{"keep":"v1"},"value":0}],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},[3,1,2]],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true}
+{"fn":"extensionUrl","args":["object",0],"ok":"moz-extension://object/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["objecx",0],"ok":"moz-extension://objecx/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["objecta",0],"ok":"moz-extension://objecta/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"object"],"ok":"moz-extension://a,1/object","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"objecx"],"ok":"moz-extension://a,1/objecx","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"objecta"],"ok":"moz-extension://a,1/objecta","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension://",0],"ok":"moz-extension://moz-extension:///0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension:/x",0],"ok":"moz-extension://moz-extension:/x/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension://a",0],"ok":"moz-extension://moz-extension://a/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"moz-extension://"],"ok":"moz-extension://a,1/moz-extension://","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"moz-extension:/x"],"ok":"moz-extension://a,1/moz-extension:/x","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"moz-extension://a"],"ok":"moz-extension://a,1/moz-extension://a","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["/",0],"ok":"moz-extension:////0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["/a",0],"ok":"moz-extension:///a/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"/"],"ok":"moz-extension://a,1/","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"/a"],"ok":"moz-extension://a,1/a","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basic",0],"ok":"moz-extension://basic/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basix",0],"ok":"moz-extension://basix/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basica",0],"ok":"moz-extension://basica/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"basic"],"ok":"moz-extension://a,1/basic","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"basix"],"ok":"moz-extension://a,1/basix","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"basica"],"ok":"moz-extension://a,1/basica","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["aobject",0],"ok":"moz-extension://aobject/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"aobject"],"ok":"moz-extension://a,1/aobject","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["amoz-extension://",0],"ok":"moz-extension://amoz-extension:///0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"amoz-extension://"],"ok":"moz-extension://a,1/amoz-extension://","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["a/",0],"ok":"moz-extension://a//0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"a/"],"ok":"moz-extension://a,1/a/","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["abasic",0],"ok":"moz-extension://abasic/0","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[["a",1],"abasic"],"ok":"moz-extension://a,1/abasic","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["object",{"a":"b"}],"ok":"moz-extension://object/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["objecx",{"a":"b"}],"ok":"moz-extension://objecx/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["objecta",{"a":"b"}],"ok":"moz-extension://objecta/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"object"],"ok":"moz-extension://true/object","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"objecx"],"ok":"moz-extension://true/objecx","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"objecta"],"ok":"moz-extension://true/objecta","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension://",{"a":"b"}],"ok":"moz-extension://moz-extension:///[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension:/x",{"a":"b"}],"ok":"moz-extension://moz-extension:/x/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension://a",{"a":"b"}],"ok":"moz-extension://moz-extension://a/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"moz-extension://"],"ok":"moz-extension://true/moz-extension://","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"moz-extension:/x"],"ok":"moz-extension://true/moz-extension:/x","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"moz-extension://a"],"ok":"moz-extension://true/moz-extension://a","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["/",{"a":"b"}],"ok":"moz-extension:////[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["/a",{"a":"b"}],"ok":"moz-extension:///a/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"/"],"ok":"moz-extension://true/","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"/a"],"ok":"moz-extension://true/a","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basic",{"a":"b"}],"ok":"moz-extension://basic/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basix",{"a":"b"}],"ok":"moz-extension://basix/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basica",{"a":"b"}],"ok":"moz-extension://basica/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"basic"],"ok":"moz-extension://true/basic","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"basix"],"ok":"moz-extension://true/basix","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"basica"],"ok":"moz-extension://true/basica","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["aobject",{"a":"b"}],"ok":"moz-extension://aobject/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"aobject"],"ok":"moz-extension://true/aobject","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["amoz-extension://",{"a":"b"}],"ok":"moz-extension://amoz-extension:///[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"amoz-extension://"],"ok":"moz-extension://true/amoz-extension://","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["a/",{"a":"b"}],"ok":"moz-extension://a//[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"a/"],"ok":"moz-extension://true/a/","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["abasic",{"a":"b"}],"ok":"moz-extension://abasic/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[true,"abasic"],"ok":"moz-extension://true/abasic","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["object",{"a":{"b":"c"}}],"ok":"moz-extension://object/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["objecx",{"a":{"b":"c"}}],"ok":"moz-extension://objecx/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["objecta",{"a":{"b":"c"}}],"ok":"moz-extension://objecta/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"object"],"ok":"moz-extension://[object Object]/object","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"objecx"],"ok":"moz-extension://[object Object]/objecx","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"objecta"],"ok":"moz-extension://[object Object]/objecta","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension://",{"a":{"b":"c"}}],"ok":"moz-extension://moz-extension:///[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension:/x",{"a":{"b":"c"}}],"ok":"moz-extension://moz-extension:/x/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["moz-extension://a",{"a":{"b":"c"}}],"ok":"moz-extension://moz-extension://a/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"moz-extension://"],"ok":"moz-extension://[object Object]/moz-extension://","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"moz-extension:/x"],"ok":"moz-extension://[object Object]/moz-extension:/x","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"moz-extension://a"],"ok":"moz-extension://[object Object]/moz-extension://a","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["/",{"a":{"b":"c"}}],"ok":"moz-extension:////[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["/a",{"a":{"b":"c"}}],"ok":"moz-extension:///a/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"/"],"ok":"moz-extension://[object Object]/","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"/a"],"ok":"moz-extension://[object Object]/a","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basic",{"a":{"b":"c"}}],"ok":"moz-extension://basic/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basix",{"a":{"b":"c"}}],"ok":"moz-extension://basix/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["basica",{"a":{"b":"c"}}],"ok":"moz-extension://basica/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"basic"],"ok":"moz-extension://[object Object]/basic","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"basix"],"ok":"moz-extension://[object Object]/basix","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"basica"],"ok":"moz-extension://[object Object]/basica","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["aobject",{"a":{"b":"c"}}],"ok":"moz-extension://aobject/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"aobject"],"ok":"moz-extension://[object Object]/aobject","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["amoz-extension://",{"a":{"b":"c"}}],"ok":"moz-extension://amoz-extension:///[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"amoz-extension://"],"ok":"moz-extension://[object Object]/amoz-extension://","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["a/",{"a":{"b":"c"}}],"ok":"moz-extension://a//[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"a/"],"ok":"moz-extension://[object Object]/a/","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":["abasic",{"a":{"b":"c"}}],"ok":"moz-extension://abasic/[object Object]","post":true,"from":{"source":"boundary"}}
+{"fn":"extensionUrl","args":[{"a":"b"},"abasic"],"ok":"moz-extension://[object Object]/abasic","post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["object"],"ok":["object"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["objecx"],"ok":["objecx"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["objecta"],"ok":["objecta"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["moz-extension://"],"ok":["moz-extension://"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["moz-extension:/x"],"ok":["moz-extension:/x"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["moz-extension://a"],"ok":["moz-extension://a"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["/"],"ok":["/"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["/a"],"ok":["/a"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["basic"],"ok":["basic"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["basix"],"ok":["basix"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["basica"],"ok":["basica"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["aobject"],"ok":["aobject"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["amoz-extension://"],"ok":["amoz-extension://"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["a/"],"ok":["a/"],"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeIds","args":["abasic"],"ok":["abasic"],"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["object"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["objecx"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["objecta"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["moz-extension://"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["moz-extension:/x"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["moz-extension://a"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["/"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["/a"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["basic"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["basix"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["basica"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["aobject"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["amoz-extension://"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["a/"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"menuKey","args":["abasic"],"ok":{"$undefined":true},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["object",[]],"ok":{"id":"object","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["objecx",[]],"ok":{"id":"objecx","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["objecta",[]],"ok":{"id":"objecta","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"object"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"objecx"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"objecta"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["basic",[]],"ok":{"id":"basic","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["basix",[]],"ok":{"id":"basix","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["basica",[]],"ok":{"id":"basica","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"basic"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"basix"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"basica"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["moz-extension://",[]],"ok":{"id":"moz-extension://","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["moz-extension:/x",[]],"ok":{"id":"moz-extension:/x","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["moz-extension://a",[]],"ok":{"id":"moz-extension://a","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"moz-extension://"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"moz-extension:/x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"moz-extension://a"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["/",[]],"ok":{"id":"/","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["/a",[]],"ok":{"id":"/a","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"/"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"/a"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["aobject",[]],"ok":{"id":"aobject","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"aobject"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["abasic",[]],"ok":{"id":"abasic","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"abasic"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["amoz-extension://",[]],"ok":{"id":"amoz-extension://","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"amoz-extension://"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["a/",[]],"ok":{"id":"a/","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[{"a":"b"},"a/"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["object",{"a":"b"}],"ok":{"id":"object","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["objecx",{"a":"b"}],"ok":{"id":"objecx","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["objecta",{"a":"b"}],"ok":{"id":"objecta","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["basic",{"a":"b"}],"ok":{"id":"basic","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["basix",{"a":"b"}],"ok":{"id":"basix","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["basica",{"a":"b"}],"ok":{"id":"basica","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["moz-extension://",{"a":"b"}],"ok":{"id":"moz-extension://","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["moz-extension:/x",{"a":"b"}],"ok":{"id":"moz-extension:/x","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["moz-extension://a",{"a":"b"}],"ok":{"id":"moz-extension://a","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["/",{"a":"b"}],"ok":{"id":"/","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["/a",{"a":"b"}],"ok":{"id":"/a","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["aobject",{"a":"b"}],"ok":{"id":"aobject","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["abasic",{"a":"b"}],"ok":{"id":"abasic","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["amoz-extension://",{"a":"b"}],"ok":{"id":"amoz-extension://","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":["a/",{"a":"b"}],"ok":{"id":"a/","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"object"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"objecx"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"objecta"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"basic"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"basix"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"basica"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"moz-extension://"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"moz-extension:/x"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"moz-extension://a"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"/"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"/a"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"aobject"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"abasic"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"amoz-extension://"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}
+{"fn":"normalizeNotificationArgs","args":[0,"a/"],"ok":{"id":"","title":"","message":"","type":"basic","iconUrl":""},"post":true,"from":{"source":"boundary"}}

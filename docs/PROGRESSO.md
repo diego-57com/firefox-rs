@@ -150,6 +150,23 @@
 - 51 testes no workspace, zero warnings
 - Percentagem do Firefox completo: ~16% → ~19%
 
+## 2026-12-24 — Ferramentas de migração, extração JS e primeiro `gate` aprovado ✅
+
+- Instalados: `git` no PATH, `gh` 2.108.0, Python 3.13.17, Node 26.15.1,
+  `rust-anything` 6.4.0 + MCP (41 ferramentas) + skill OpenCode,
+  `clippy`/`rustfmt`, suite oficial `html5lib-tests`
+- JS extraído de `ui/chrome.html` e `src/extensions.rs` para `ui/chrome.js`,
+  `ui/content_init.js`, `ui/ext-shim.js`, `ui/api-helpers.js` (injetados via
+  `include_str!`; comportamento inalterado, 52 testes + clippy limpos)
+- Novo `gecko/tests/html5lib_conformance.rs`: **1986/4214 = 47,1%** no tokenizer
+  oficial `html5lib-tests` (medição honesta: ainda não 100%)
+- Primeira unidade com `rust-anything gate` **aprovado**: `ui/rust/api-helpers-rs`
+  (`extensionUrl`, `normalizeIds`, `menuKey`, `normalizeNotificationArgs`),
+  404/404 casos + 158 *held-out*, 100% de cobertura do original
+- Documentação: `docs/FERRAMENTAS.md`
+- Nota: `bench` desaconselha activar a ponte N-API por velocidade (18,6× mais
+  lenta devido à travessia); o port serve como verificação de equivalência
+
 ## Próximos passos
 
 - `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises

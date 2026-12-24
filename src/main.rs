@@ -26,13 +26,18 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 const CHROME_HTML: &str = include_str!("../ui/chrome.html");
+const CHROME_JS: &str = include_str!("../ui/chrome.js");
 const HOME_HTML: &str = include_str!("../ui/home.html");
 const HOME_URL: &str = "home:";
 
-/// HTML da interface com os ícones oficiais do Firefox embutidos.
+/// HTML da interface com os ícones oficiais do Firefox e o JS da UI embutidos.
 fn chrome_html() -> &'static str {
     static HTML: OnceLock<String> = OnceLock::new();
-    HTML.get_or_init(|| CHROME_HTML.replace("<!--ICONS-->", &icons::definitions()))
+    HTML.get_or_init(|| {
+        CHROME_HTML
+            .replace("<!--ICONS-->", &icons::definitions())
+            .replace("//__CHROME_JS__", CHROME_JS)
+    })
 }
 
 /// Página de nova aba com o logótipo oficial do Firefox embutido.
@@ -46,25 +51,7 @@ const CHROME_HEIGHT: f64 = 88.0;
 
 /// Script injetado em todas as páginas de conteúdo: atalhos de teclado e
 /// notificação de navegação para o Rust.
-const CONTENT_INIT: &str = r#"
-(function () {
-  function send(obj) {
-    try { window.ipc.postMessage(JSON.stringify(obj)); } catch (e) {}
-  }
-  window.addEventListener('keydown', function (e) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    var k = (e.key || '').toLowerCase();
-    var map = {
-      t: 'new-tab', w: 'close-tab', l: 'focus-address', r: 'reload',
-      q: 'close-tab', '1': 'tab-1', '2': 'tab-2', '3': 'tab-3'
-    };
-    if (map[k]) { e.preventDefault(); send({ cmd: map[k] }); }
-  }, true);
-  window.addEventListener('DOMContentLoaded', function () {
-    send({ cmd: 'page-ready' });
-  });
-})();
-"#;
+const CONTENT_INIT: &str = include_str!("../ui/content_init.js");
 
 /// Eventos enviados das webviews (que não são `Send`) para o loop principal.
 #[derive(Debug)]

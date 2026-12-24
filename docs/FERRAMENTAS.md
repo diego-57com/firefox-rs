@@ -26,11 +26,33 @@ clippy `-D warnings`, testes, diff de casos gravados, *held-out* inputs).
 Tem servidor MCP (`rust-anything mcp`), skill para agentes e fluxo *whole-app*
 (`app_record` → `app_front_door` → `app_wire` → `app_lift`).
 
-Nota importante: `rust-anything analyze .` neste repositório devolveu
-**0 unidades portáveis**, porque o código-fonte é Rust e o JS da UI/shim está
-embutido em `ui/*.html` e `src/extensions.rs` (via `include_str!`). Para usar
-o fluxo diferencial na UI e nas extensões, o próximo passo é extrair esse JS
-para ficheiros `.js` autónomos e apontar a CLI a essa pasta.
+Antes: `rust-anything analyze .` devolvia **0 unidades portáveis**, porque o
+código-fonte é Rust e o JS da UI/shim estava embutido em `ui/*.html` e
+`src/extensions.rs` (via `include_str!`).
+
+**Resolvido:** o JS foi extraído para `ui/chrome.js`, `ui/content_init.js`,
+`ui/ext-shim.js` e `ui/api-helpers.js`, injetados em tempo de compilação via
+`include_str!` (comportamento do WebView2 inalterado). `rust-anything analyze .\ui`
+detecta agora 4 unidades, sendo `api-helpers.js` a primeira com exports
+verificáveis.
+
+### Primeira unidade com `gate` aprovado (`ui/rust/api-helpers-rs`)
+
+Fluxo executado com a CLI oficial:
+`bridge --kind napi --end-state bindings --allocator rusty_alloc` →
+`record` → implementar `src/port.rs` → `build` → `diff` → `bench` → `gate`.
+
+- **404/404 casos gravados** correspondem (100% de cobertura de linhas do original)
+- **158 entradas *held-out*** (boundary) também correspondem
+- `fmt`, `clippy -D warnings`, `cargo test`, `size` (131/131 linhas), `canary`,
+  `api`, `behavior`, `recording`: **todos passaram**
+- **Veredito literal do `gate`:** *"Matches the original on everything tried.
+  Not shown by these tests: the conditions of api-helpers.js. rests on 1 error
+  message not compared. This is a test result, not a proof. Other inputs may differ."*
+- `bench`: 18,6× mais lento quando chamado através da ponte N-API (funções
+  pequenas; o custo é a travessia, não o cálculo) → **não activar para ganho de
+  velocidade**; serve como prova de equivalência e base para o port em Rust do
+  host.
 
 ## Suites e crates oficiais investigados (por subsystem)
 
@@ -76,6 +98,11 @@ rust-anything doctor
 
 # conformidade HTML5 (suite em %USERPROFILE%\firefox-rs-tools\html5lib-tests)
 cargo test -p gecko --test html5lib_conformance -- --nocapture
+
+# verificação diferencial da primeira unidade JS (ui/api-helpers.js)
+rust-anything analyze .\ui
+rust-anything diff .\ui\rust\api-helpers-rs
+rust-anything gate .\ui\rust\api-helpers-rs
 
 # qualidade + testes
 cargo fmt --all -- --check
