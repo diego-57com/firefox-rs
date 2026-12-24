@@ -180,6 +180,20 @@
   `Data state` não-double-escaped; `namedEntities.test`: 4210/4210
 - 53 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
+## 2026-12-24 — Integração no `.exe` (motor + port verificado) ✅
+
+- `gecko/src/webext.rs`: port das 4 funções puras de `ui/api-helpers.js` compilado
+  dentro do motor (`extension_url`, `normalize_ids`, `menu_key`,
+  `normalize_notification_args`), com teste que **reexecuta os 404 casos gravados
+  pelo `rust-anything`** contra o próprio motor
+- `src/main.rs`: handlers `runtime.getURL`, `tabs.remove`, `contextMenus.create`
+  e `notifications.create` passam a usar `gecko::webext` (lógica verificada no `.exe`)
+- `target/debug/firefox-rs.exe` reconstruído e verificado com `--render` /
+  `--gecko-dump`: entidades WHATWG (`&copy;` → `©`), `<script>` via Boa e tokens
+  Proton funcionam no binário (fontes sem glifos emoji/combining ainda mostram
+  caixas: limitação do `FontBook`, não do parser)
+- 54 testes no workspace, `clippy -D warnings` e `fmt` limpos
+
 ## Próximos passos
 
 - `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises

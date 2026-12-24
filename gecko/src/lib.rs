@@ -27,6 +27,7 @@ pub mod paint;
 pub mod parser;
 pub mod pres_shell;
 pub mod style;
+pub mod webext;
 
 use pres_shell::PresShell;
 

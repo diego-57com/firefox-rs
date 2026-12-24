@@ -68,7 +68,10 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   `addEventListener`, `document.title`), execução de `<script>` inline
 - `entities`: tabela oficial WHATWG (2231 entidades), correspondência mais
   longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
-- 53 testes no workspace (`cargo test --workspace`)
+- `webext`: funções puras do host verificadas por `rust-anything` (404 casos +
+  158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
+  `contextMenus.create` e `notifications.create` do `.exe`
+- 54 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
@@ -85,6 +88,7 @@ firefox-rs/                  # workspace Cargo
 │   │   ├── layout.rs        # Box model, fluxo, unidades
 │   │   ├── frame.rs         # Árvore de Frames (nsIFrame) + Reflow
 │   │   ├── pres_shell.rs    # PresShell (coordena DOM→Style→Reflow→Paint)
+│   │   ├── webext.rs        # Helpers WebExtensions verificados (gate 404/404)
 │   │   ├── font.rs          # FontBook + rasterização de glifos (fontdue)
 │   │   ├── js.rs            # Runtime JS (Boa) + bindings DOM
 │   │   ├── paint.rs         # DisplayList + rasterizador RGBA/PNG

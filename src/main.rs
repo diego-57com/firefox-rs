@@ -361,6 +361,17 @@ impl Browser {
         }
 
         match api.as_str() {
+            "runtime.getURL" => {
+                let path = args.get("path").cloned().unwrap_or(Value::Null);
+                match gecko::webext::extension_url(json!(source_id), path) {
+                    Ok(url) => {
+                        Self::reply_ext(&self.extensions[idx].view, &call_id, url, None);
+                    }
+                    Err(e) => {
+                        Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some(&e))
+                    }
+                }
+            }
             "runtime.sendMessage" => {
                 let message = args["message"].clone();
                 for (i, ext) in self.extensions.iter().enumerate() {
@@ -394,7 +405,9 @@ impl Browser {
                 Self::reply_ext(&self.extensions[idx].view, &call_id, tab, None);
             }
             "tabs.remove" => {
-                let ids: Vec<u64> = args["ids"]
+                let normalized =
+                    gecko::webext::normalize_ids(args["ids"].clone()).unwrap_or(Value::Null);
+                let ids: Vec<u64> = normalized
                     .as_array()
                     .map(|a| a.iter().filter_map(Value::as_u64).collect())
                     .unwrap_or_default();
@@ -589,8 +602,15 @@ impl Browser {
                 Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
             }
             "contextMenus.create" => {
-                let id = args["id"].as_str().unwrap_or("").to_string();
-                let title = args["title"].as_str().unwrap_or(&id).to_string();
+                let key = gecko::webext::menu_key(args.clone()).unwrap_or(Value::Null);
+                let title = args["title"].as_str().unwrap_or("").to_string();
+                let id = if key.is_string() {
+                    key.as_str().unwrap_or("").to_string()
+                } else if !title.is_empty() {
+                    title.clone()
+                } else {
+                    format!("menu-{}", self.context_menus.len() + 1)
+                };
                 self.context_menus
                     .retain(|m| !(m.ext_id == source_id && m.id == id));
                 self.context_menus.push(extensions::MenuItem {
@@ -654,12 +674,15 @@ impl Browser {
                 }
             }
             "notifications.create" => {
-                let mut id = args["id"].as_str().unwrap_or("").to_string();
+                let norm =
+                    gecko::webext::normalize_notification_args(args["id"].clone(), args.clone())
+                        .unwrap_or(Value::Null);
+                let mut id = norm["id"].as_str().unwrap_or("").to_string();
                 if id.is_empty() {
                     id = format!("notif-{}", self.notifications.len() + 1);
                 }
-                let title = args["title"].as_str().unwrap_or("").to_string();
-                let message = args["message"].as_str().unwrap_or("").to_string();
+                let title = norm["title"].as_str().unwrap_or("").to_string();
+                let message = norm["message"].as_str().unwrap_or("").to_string();
                 self.notifications
                     .retain(|n| !(n.ext_id == source_id && n.id == id));
                 self.notifications.push(extensions::Notification {

@@ -10,7 +10,7 @@ png = "0.17"
 fontdue = "0.9"
 ureq = "2"
 boa_engine = "0.22"
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
-serde_json = "1"

@@ -50,9 +50,11 @@ Fluxo executado com a CLI oficial:
   Not shown by these tests: the conditions of api-helpers.js. rests on 1 error
   message not compared. This is a test result, not a proof. Other inputs may differ."*
 - `bench`: 18,6× mais lento quando chamado através da ponte N-API (funções
-  pequenas; o custo é a travessia, não o cálculo) → **não activar para ganho de
-  velocidade**; serve como prova de equivalência e base para o port em Rust do
-  host.
+  pequenas; o custo é a travessia, não o cálculo) → **não activar a ponte N-API
+  para ganho de velocidade**.
+- **Integrado no `.exe`:** o mesmo código está em `gecko/src/webext.rs`, sem
+  ponte N-API, ligado aos handlers de extensões em `src/main.rs`; um teste do
+  motor reexecuta os 404 casos gravados contra o binário.
 
 ## Suites e crates oficiais investigados (por subsystem)
 
