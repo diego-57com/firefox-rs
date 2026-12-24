@@ -76,7 +76,11 @@ pub fn parse_length(value: &str, parent_size: f32, font_size: f32) -> Option<f32
         return px.trim().parse().ok();
     }
     if let Some(percent) = v.strip_suffix('%') {
-        return percent.trim().parse::<f32>().ok().map(|n| parent_size * n / 100.0);
+        return percent
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .map(|n| parent_size * n / 100.0);
     }
     if let Some(em) = v.strip_suffix("em") {
         return em.trim().parse::<f32>().ok().map(|n| n * font_size);
@@ -153,7 +157,10 @@ fn is_block(tag: &str, style: &StyleMap) -> bool {
 
 fn is_ignored(tag: &str, style: &StyleMap) -> bool {
     style.get("display").map(String::as_str) == Some("none")
-        || matches!(tag, "head" | "title" | "meta" | "link" | "script" | "style" | "base")
+        || matches!(
+            tag,
+            "head" | "title" | "meta" | "link" | "script" | "style" | "base"
+        )
 }
 
 /// Estima a largura de uma linha de texto (aproximação até Fase 4.2).
@@ -175,8 +182,8 @@ pub fn layout<'a>(doc: &'a Node, sheet: &'a Stylesheet, viewport_width: f32) -> 
         chain: Vec::new(),
     };
     let empty = StyleMap::new();
-    layout_node(doc, &empty, 0.0, 0.0, viewport_width, 16.0, None, &mut ctx)
-        .unwrap_or_else(|| LayoutBox {
+    layout_node(doc, &empty, 0.0, 0.0, viewport_width, 16.0, None, &mut ctx).unwrap_or_else(|| {
+        LayoutBox {
             name: "viewport".into(),
             x: 0.0,
             y: 0.0,
@@ -185,9 +192,11 @@ pub fn layout<'a>(doc: &'a Node, sheet: &'a Stylesheet, viewport_width: f32) -> 
             style: StyleMap::new(),
             text: None,
             children: Vec::new(),
-        })
+        }
+    })
 }
 
+#[expect(clippy::too_many_arguments, reason = "parâmetros de métricas de texto")]
 fn push_text_lines(
     text: &str,
     x: f32,
@@ -239,6 +248,10 @@ fn push_text_lines(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parâmetros de fluxo alinhados com nsIFrame"
+)]
 fn layout_node<'a>(
     node: &'a Node,
     parent_style: &StyleMap,
@@ -322,10 +335,7 @@ fn layout_node<'a>(
             children,
         } => {
             let mut chain = ctx.chain.clone();
-            chain.push(Element {
-                tag,
-                attrs,
-            });
+            chain.push(Element { tag, attrs });
             let style = style::compute_style(ctx.sheet, &chain, prev_sibling, Some(parent_style));
 
             if is_ignored(tag, &style) {
@@ -350,7 +360,10 @@ fn layout_node<'a>(
             let content_width = style
                 .get("width")
                 .and_then(|v| parse_length(v, basis, font))
-                .unwrap_or_else(|| (basis - margin.horizontal() - border.horizontal() - padding.horizontal()).max(0.0))
+                .unwrap_or_else(|| {
+                    (basis - margin.horizontal() - border.horizontal() - padding.horizontal())
+                        .max(0.0)
+                })
                 .max(0.0);
 
             let prev_chain = std::mem::replace(&mut ctx.chain, chain);
@@ -382,7 +395,7 @@ fn layout_node<'a>(
             let explicit_height = style
                 .get("height")
                 .and_then(|v| parse_length(v, cursor - content_y, font));
-            let content_height = explicit_height.unwrap_or_else(|| cursor - content_y);
+            let content_height = explicit_height.unwrap_or(cursor - content_y);
             let total_height = content_height + padding.vertical() + border.vertical();
             let total_width = content_width + padding.horizontal() + border.horizontal();
 
@@ -428,7 +441,9 @@ mod tests {
     #[test]
     fn box_model_adds_padding_and_border() {
         let doc = parser::parse("<div class='box'></div>");
-        let sheet = style::parse(".box { width: 100px; height: 40px; padding: 10px; border-width: 2px; margin: 5px; }");
+        let sheet = style::parse(
+            ".box { width: 100px; height: 40px; padding: 10px; border-width: 2px; margin: 5px; }",
+        );
         let root = layout(&doc, &sheet, 800.0);
         let div = root.find("div").unwrap();
         assert_eq!(div.width, 124.0);

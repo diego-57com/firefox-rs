@@ -63,10 +63,10 @@ pub fn display_url(url: &str) -> String {
     if s == "home:" {
         return String::new();
     }
-    if let Some(rest) = s.strip_suffix('/') {
-        if !rest.contains('/') {
-            return rest.to_string();
-        }
+    if let Some(rest) = s.strip_suffix('/')
+        && !rest.contains('/')
+    {
+        return rest.to_string();
     }
     s.to_string()
 }

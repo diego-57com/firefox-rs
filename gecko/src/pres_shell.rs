@@ -102,7 +102,9 @@ impl PresShell {
 
     /// Despacha um evento DOM (Rust + JS) e faz reflow (event → style → layout → paint).
     pub fn dispatch_event(&mut self, target: NodeId, kind: &str, bubbles: bool) {
-        self.dom.borrow().dispatch_event(target, kind, bubbles, None);
+        self.dom
+            .borrow()
+            .dispatch_event(target, kind, bubbles, None);
         self.js.dispatch_dom_event(target, kind);
         self.mark_dirty();
         self.ensure_reflow();
@@ -127,7 +129,13 @@ impl PresShell {
         rasterize(&self.display_list, width, height, bg)
     }
 
-    pub fn save_png(&self, path: &str, width: usize, height: usize, bg: [u8; 4]) -> std::io::Result<()> {
+    pub fn save_png(
+        &self,
+        path: &str,
+        width: usize,
+        height: usize,
+        bg: [u8; 4],
+    ) -> std::io::Result<()> {
         let px = self.rasterize(width, height, bg);
         save_png(path, width as u32, height as u32, &px)
     }
@@ -161,12 +169,19 @@ mod tests {
     #[test]
     fn event_dispatch_triggers_reflow() {
         use std::sync::{Arc, Mutex};
-        let mut shell = PresShell::new("<div><button>ok</button></div>", "button { height: 40px; }", 800.0);
+        let mut shell = PresShell::new(
+            "<div><button>ok</button></div>",
+            "button { height: 40px; }",
+            800.0,
+        );
         let hits = Arc::new(Mutex::new(0));
         let btn = shell.dom.borrow().query_selector("button").unwrap();
         {
             let h = hits.clone();
-            shell.dom.borrow_mut().add_event_listener(btn, "click", move |_| *h.lock().unwrap() += 1);
+            shell
+                .dom
+                .borrow_mut()
+                .add_event_listener(btn, "click", move |_| *h.lock().unwrap() += 1);
         }
         let count = shell.reflow_count();
         shell.dispatch_event(btn, "click", true);

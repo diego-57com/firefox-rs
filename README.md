@@ -166,6 +166,7 @@ substituído nas fases seguintes.
 
 - [Roteiro (fases)](docs/ROADMAP.md)
 - [Arquitetura alvo](docs/ARQUITETURA.md)
+- [Ferramentas, skills e verificação da migração](docs/FERRAMENTAS.md)
 
 ## Ícones
 

@@ -112,9 +112,7 @@ fn split_declarations(input: &str) -> Vec<String> {
                 current.push(c);
             }
             ')' => {
-                if parens > 0 {
-                    parens -= 1;
-                }
+                parens = parens.saturating_sub(1);
                 current.push(c);
             }
             ';' if parens == 0 => parts.push(std::mem::take(&mut current)),
@@ -504,7 +502,8 @@ pub fn compute_style(
         }
     }
 
-    let mut matched: Vec<((u32, u32, u32), usize, &str, &str)> = Vec::new();
+    type Match<'a> = ((u32, u32, u32), usize, &'a str, &'a str);
+    let mut matched: Vec<Match<'_>> = Vec::new();
     for (order, rule) in sheet.rules.iter().enumerate() {
         for sel in &rule.selectors {
             if matches_selector(sel, chain, prev_sibling) {
@@ -535,10 +534,14 @@ mod tests {
 
     #[test]
     fn parses_rules_and_comments() {
-        let sheet = parse("/* nota */ body { color: #fff; font-size: 14px; } h1, h2 { margin: 0; }");
+        let sheet =
+            parse("/* nota */ body { color: #fff; font-size: 14px; } h1, h2 { margin: 0; }");
         assert_eq!(sheet.rules.len(), 2);
         assert_eq!(sheet.rules[0].selectors, vec!["body"]);
-        assert_eq!(sheet.rules[0].declarations[0], ("color".into(), "#fff".into()));
+        assert_eq!(
+            sheet.rules[0].declarations[0],
+            ("color".into(), "#fff".into())
+        );
         assert_eq!(sheet.rules[1].selectors, vec!["h1", "h2"]);
     }
 
@@ -570,7 +573,15 @@ mod tests {
     fn cascade_respects_specificity() {
         let sheet = parse("p { color: blue; } .x { color: green; } #a { color: red; }");
         let a = attrs(&[("class", "x"), ("id", "a")]);
-        let style = compute_style(&sheet, &[Element { tag: "p", attrs: &a }], None, None);
+        let style = compute_style(
+            &sheet,
+            &[Element {
+                tag: "p",
+                attrs: &a,
+            }],
+            None,
+            None,
+        );
         assert_eq!(style.get("color").map(String::as_str), Some("red"));
         assert_eq!(specificity("#a"), (1, 0, 0));
         assert_eq!(specificity(".x"), (0, 1, 0));
@@ -583,9 +594,18 @@ mod tests {
         let div = attrs(&[("class", "box")]);
         let p = attrs(&[]);
         let chain = [
-            Element { tag: "body", attrs: &body },
-            Element { tag: "div", attrs: &div },
-            Element { tag: "p", attrs: &p },
+            Element {
+                tag: "body",
+                attrs: &body,
+            },
+            Element {
+                tag: "div",
+                attrs: &div,
+            },
+            Element {
+                tag: "p",
+                attrs: &p,
+            },
         ];
         let style = compute_style(&sheet, &chain, None, None);
         assert_eq!(style.get("color").map(String::as_str), Some("blue"));
@@ -594,10 +614,22 @@ mod tests {
         // Aninhamento mais profundo: `div > p` não deve aplicar
         let span = attrs(&[]);
         let deep = [
-            Element { tag: "body", attrs: &body },
-            Element { tag: "div", attrs: &div },
-            Element { tag: "span", attrs: &span },
-            Element { tag: "p", attrs: &p },
+            Element {
+                tag: "body",
+                attrs: &body,
+            },
+            Element {
+                tag: "div",
+                attrs: &div,
+            },
+            Element {
+                tag: "span",
+                attrs: &span,
+            },
+            Element {
+                tag: "p",
+                attrs: &p,
+            },
         ];
         let style_deep = compute_style(&sheet, &deep, None, None);
         assert_eq!(style_deep.get("color").map(String::as_str), Some("blue"));
@@ -609,12 +641,26 @@ mod tests {
         let sheet = parse("body { color: teal; margin: 8px; }");
         let body_attrs = attrs(&[]);
         let p_attrs = attrs(&[]);
-        let parent = compute_style(&sheet, &[Element { tag: "body", attrs: &body_attrs }], None, None);
+        let parent = compute_style(
+            &sheet,
+            &[Element {
+                tag: "body",
+                attrs: &body_attrs,
+            }],
+            None,
+            None,
+        );
         let child = compute_style(
             &sheet,
             &[
-                Element { tag: "body", attrs: &body_attrs },
-                Element { tag: "p", attrs: &p_attrs },
+                Element {
+                    tag: "body",
+                    attrs: &body_attrs,
+                },
+                Element {
+                    tag: "p",
+                    attrs: &p_attrs,
+                },
             ],
             None,
             Some(&parent),
@@ -627,8 +673,20 @@ mod tests {
     fn adjacent_sibling_combinator() {
         let sheet = parse("h1 + p { margin-top: 0; }");
         let a = attrs(&[]);
-        let chain = [Element { tag: "body", attrs: &a }, Element { tag: "p", attrs: &a }];
-        let h1 = Element { tag: "h1", attrs: &a };
+        let chain = [
+            Element {
+                tag: "body",
+                attrs: &a,
+            },
+            Element {
+                tag: "p",
+                attrs: &a,
+            },
+        ];
+        let h1 = Element {
+            tag: "h1",
+            attrs: &a,
+        };
         let style = compute_style(&sheet, &chain, Some(h1), None);
         assert_eq!(style.get("margin-top").map(String::as_str), Some("0"));
         let style2 = compute_style(&sheet, &chain, None, None);

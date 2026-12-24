@@ -49,7 +49,8 @@ pub fn extension_id(path: &Path) -> String {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let raw: Value = serde_json::from_str(text).map_err(|e| format!("manifest.json inválido: {e}"))?;
+        let raw: Value =
+            serde_json::from_str(text).map_err(|e| format!("manifest.json inválido: {e}"))?;
         let manifest_version = raw
             .get("manifest_version")
             .and_then(Value::as_u64)
@@ -132,7 +133,12 @@ impl Manifest {
 
 fn str_array(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -172,10 +178,10 @@ pub fn background_html(ext: &Extension) -> String {
             body.push_str("\n</script>\n");
         }
     }
-    if let Some(page) = &ext.manifest.background_page {
-        if let Some(html) = read_extension_file(&ext.path, page) {
-            return html.replace("</head>", &format!("<script>{shim}</script></head>"));
-        }
+    if let Some(page) = &ext.manifest.background_page
+        && let Some(html) = read_extension_file(&ext.path, page)
+    {
+        return html.replace("</head>", &format!("<script>{shim}</script></head>"));
     }
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><script>{shim}</script></head><body>{body}</body></html>"
@@ -416,14 +422,17 @@ pub fn matches_url_patterns(patterns: &[String], url: &str) -> bool {
         pi == p.len()
     }
 
-    patterns.iter().any(|p| {
-        p == "<all_urls>" || match_glob(p, url)
-    })
+    patterns
+        .iter()
+        .any(|p| p == "<all_urls>" || match_glob(p, url))
 }
 
 /// Caminho do ficheiro de storage persistente de uma extensão.
 pub fn storage_file(data_dir: &Path, ext_id: &str) -> PathBuf {
-    data_dir.join("extensions").join(ext_id).join("storage.json")
+    data_dir
+        .join("extensions")
+        .join(ext_id)
+        .join("storage.json")
 }
 
 pub fn load_storage(data_dir: &Path, ext_id: &str) -> Value {
@@ -480,7 +489,11 @@ mod tests {
     fn parses_manifest_v2_and_content_scripts() {
         let (_d, ext) = temp_ext(
             r#"{"manifest_version":2,"name":"V2","version":"2.0","background":{"scripts":["a.js","b.js"]},"content_scripts":[{"matches":["<all_urls>"],"js":["cs.js"]}]}"#,
-            &[("a.js", "var A=1;"), ("b.js", "var B=2;"), ("cs.js", "console.log('cs');")],
+            &[
+                ("a.js", "var A=1;"),
+                ("b.js", "var B=2;"),
+                ("cs.js", "console.log('cs');"),
+            ],
         );
         assert_eq!(ext.manifest.background_scripts, vec!["a.js", "b.js"]);
         let html = background_html(&ext);
@@ -501,11 +514,23 @@ mod tests {
 
     #[test]
     fn web_request_pattern_matching() {
-        let patterns = vec!["*://*.ads.example/*".to_string(), "https://tracker.net/*".to_string()];
-        assert!(matches_url_patterns(&patterns, "https://cdn.ads.example/banner.js"));
-        assert!(matches_url_patterns(&patterns, "https://tracker.net/pixel.gif"));
+        let patterns = vec![
+            "*://*.ads.example/*".to_string(),
+            "https://tracker.net/*".to_string(),
+        ];
+        assert!(matches_url_patterns(
+            &patterns,
+            "https://cdn.ads.example/banner.js"
+        ));
+        assert!(matches_url_patterns(
+            &patterns,
+            "https://tracker.net/pixel.gif"
+        ));
         assert!(!matches_url_patterns(&patterns, "https://example.com/"));
-        assert!(matches_url_patterns(&["<all_urls>".to_string()], "https://anything.org/"));
+        assert!(matches_url_patterns(
+            &["<all_urls>".to_string()],
+            "https://anything.org/"
+        ));
     }
 
     #[test]

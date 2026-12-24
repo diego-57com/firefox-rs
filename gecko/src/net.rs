@@ -136,6 +136,10 @@ impl HttpCache {
     pub fn len(&self) -> usize {
         self.entries.lock().unwrap().len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.lock().unwrap().is_empty()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -153,10 +157,7 @@ pub struct CookieJar {
 }
 
 fn host_of(url: &str) -> String {
-    let rest = url
-        .split_once("://")
-        .map(|(_, r)| r)
-        .unwrap_or(url);
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     rest.split(&['/', ':', '?'][..])
         .next()
         .unwrap_or("")
@@ -198,7 +199,9 @@ impl CookieJar {
                 } else if let Some((k, v)) = part.split_once('=') {
                     match k.trim().to_ascii_lowercase().as_str() {
                         "path" => path = v.trim().to_string(),
-                        "domain" => cookie_domain = v.trim().trim_start_matches('.').to_ascii_lowercase(),
+                        "domain" => {
+                            cookie_domain = v.trim().trim_start_matches('.').to_ascii_lowercase()
+                        }
                         "max-age" => max_age = v.trim().parse().ok(),
                         _ => {}
                     }
@@ -242,6 +245,10 @@ impl CookieJar {
 
     pub fn len(&self) -> usize {
         self.cookies.lock().unwrap().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cookies.lock().unwrap().is_empty()
     }
 }
 
@@ -345,7 +352,10 @@ mod tests {
         let f = dir.path().join("index.html");
         std::fs::write(&f, "<h1>local</h1>").unwrap();
         assert_eq!(
-            FileLoader.load(&format!("file://{}", f.display())).unwrap().text(),
+            FileLoader
+                .load(&format!("file://{}", f.display()))
+                .unwrap()
+                .text(),
             "<h1>local</h1>"
         );
     }
@@ -354,10 +364,16 @@ mod tests {
     fn cookie_jar_parses_and_sends() {
         let jar = CookieJar::new();
         let mut headers = HashMap::new();
-        headers.insert("set-cookie".into(), "sid=abc123; Path=/; Max-Age=3600".into());
+        headers.insert(
+            "set-cookie".into(),
+            "sid=abc123; Path=/; Max-Age=3600".into(),
+        );
         jar.store_from_headers("https://example.com/login", &headers);
         assert_eq!(jar.len(), 1);
-        assert_eq!(jar.header_for("https://example.com/page").as_deref(), Some("sid=abc123"));
+        assert_eq!(
+            jar.header_for("https://example.com/page").as_deref(),
+            Some("sid=abc123")
+        );
         assert_eq!(jar.header_for("https://other.com/page"), None);
     }
 
@@ -374,7 +390,8 @@ mod tests {
                 let body = "Olá do Gecko";
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nSet-Cookie: k=v; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(), body
+                    body.len(),
+                    body
                 );
                 stream.write_all(resp.as_bytes()).unwrap();
             }

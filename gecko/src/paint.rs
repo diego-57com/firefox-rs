@@ -125,10 +125,17 @@ fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>, fonts: Option<&FontBook
         height: box_.height,
     };
 
-    if let Some(bg) = box_.style.get("background-color").and_then(|s| parse_color(s)) {
-        if bg[3] > 0 {
-            out.push(DisplayItem { rect, color: bg, glyph: None });
-        }
+    if let Some(bg) = box_
+        .style
+        .get("background-color")
+        .and_then(|s| parse_color(s))
+        && bg[3] > 0
+    {
+        out.push(DisplayItem {
+            rect,
+            color: bg,
+            glyph: None,
+        });
     }
 
     let bw = border_width(&box_.style);
@@ -139,12 +146,36 @@ fn collect(box_: &LayoutBox, out: &mut Vec<DisplayItem>, fonts: Option<&FontBook
             .and_then(|s| parse_color(s))
             .unwrap_or([80, 80, 90, 255]);
         for r in [
-            Rect { x: rect.x, y: rect.y, width: rect.width, height: bw },
-            Rect { x: rect.x, y: rect.y + rect.height - bw, width: rect.width, height: bw },
-            Rect { x: rect.x, y: rect.y, width: bw, height: rect.height },
-            Rect { x: rect.x + rect.width - bw, y: rect.y, width: bw, height: rect.height },
+            Rect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: bw,
+            },
+            Rect {
+                x: rect.x,
+                y: rect.y + rect.height - bw,
+                width: rect.width,
+                height: bw,
+            },
+            Rect {
+                x: rect.x,
+                y: rect.y,
+                width: bw,
+                height: rect.height,
+            },
+            Rect {
+                x: rect.x + rect.width - bw,
+                y: rect.y,
+                width: bw,
+                height: rect.height,
+            },
         ] {
-            out.push(DisplayItem { rect: r, color, glyph: None });
+            out.push(DisplayItem {
+                rect: r,
+                color,
+                glyph: None,
+            });
         }
     }
 
@@ -291,12 +322,20 @@ mod tests {
     #[test]
     fn rasterize_writes_pixel() {
         let item = DisplayItem {
-            rect: Rect { x: 2.0, y: 3.0, width: 4.0, height: 5.0 },
+            rect: Rect {
+                x: 2.0,
+                y: 3.0,
+                width: 4.0,
+                height: 5.0,
+            },
             color: [10, 20, 30, 255],
             glyph: None,
         };
         let px = rasterize(&[item], 16, 16, [255, 255, 255, 255]);
-        assert_eq!(&px[(3 * 16 + 2) * 4..(3 * 16 + 2) * 4 + 4], &[10, 20, 30, 255]);
+        assert_eq!(
+            &px[(3 * 16 + 2) * 4..(3 * 16 + 2) * 4 + 4],
+            &[10, 20, 30, 255]
+        );
         assert_eq!(&px[0..4], &[255, 255, 255, 255]);
     }
 }

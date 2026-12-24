@@ -151,11 +151,11 @@ impl Dom {
                 self.append_element(head, "title")
             }
         };
-        if let Some(&child) = self.children[title].first() {
-            if matches!(self.nodes[child], NodeKind::Text(_)) {
-                self.nodes[child] = NodeKind::Text(text);
-                return;
-            }
+        if let Some(&child) = self.children[title].first()
+            && matches!(self.nodes[child], NodeKind::Text(_))
+        {
+            self.nodes[child] = NodeKind::Text(text);
+            return;
         }
         self.append_text(title, &text);
     }
@@ -218,8 +218,8 @@ impl Dom {
     /// Pesquisa simples por seletor (`tag`, `.classe`, `#id`).
     pub fn query_selector(&self, selector: &str) -> Option<NodeId> {
         let sel = selector.trim();
-        for id in 0..self.nodes.len() {
-            let Some((tag, attrs)) = (match &self.nodes[id] {
+        for (id, node) in self.nodes.iter().enumerate() {
+            let Some((tag, attrs)) = (match node {
                 NodeKind::Element { tag, attrs } => Some((tag.as_str(), attrs)),
                 _ => None,
             }) else {
@@ -250,9 +250,7 @@ mod tests {
 
     #[test]
     fn builds_tree_and_queries() {
-        let dom = Dom::from_parser(&parser::parse(
-            "<div id='a'><p class='x'>Olá</p></div>",
-        ));
+        let dom = Dom::from_parser(&parser::parse("<div id='a'><p class='x'>Olá</p></div>"));
         let p = dom.query_selector(".x").unwrap();
         assert_eq!(dom.tag(p), Some("p"));
         let div = dom.query_selector("#a").unwrap();

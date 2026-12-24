@@ -113,7 +113,9 @@ fn escape_attr(s: &str) -> String {
 }
 
 fn escape_text(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn is_void(tag: &str) -> bool {
@@ -137,14 +139,25 @@ fn is_void(tag: &str) -> bool {
 }
 
 fn is_raw_text(tag: &str) -> bool {
-    matches!(tag, "script" | "style" | "title" | "textarea" | "xmp" | "noembed")
+    matches!(
+        tag,
+        "script" | "style" | "title" | "textarea" | "xmp" | "noembed"
+    )
 }
 
 fn is_head_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script" | "style"
-            | "template" | "title"
+        "base"
+            | "basefont"
+            | "bgsound"
+            | "link"
+            | "meta"
+            | "noframes"
+            | "script"
+            | "style"
+            | "template"
+            | "title"
     )
 }
 
@@ -187,14 +200,13 @@ fn decode_entities(input: &str) -> String {
             continue;
         }
         let entity: String = chars[i + 1..j].iter().collect();
-        let replacement = if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
-            u32::from_str_radix(hex, 16)
-                .ok()
-                .and_then(char::from_u32)
+        let replacement = if let Some(hex) = entity
+            .strip_prefix("#x")
+            .or_else(|| entity.strip_prefix("#X"))
+        {
+            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
         } else if let Some(dec) = entity.strip_prefix('#') {
-            dec.parse::<u32>()
-                .ok()
-                .and_then(char::from_u32)
+            dec.parse::<u32>().ok().and_then(char::from_u32)
         } else {
             match entity.as_str() {
                 "amp" => Some('&'),
@@ -424,7 +436,7 @@ fn close_head(open: &mut Vec<OpenElement>) {
     }
 }
 
-fn append_text(open: &mut Vec<OpenElement>, text: String) {
+fn append_text(open: &mut [OpenElement], text: String) {
     if text.is_empty() {
         return;
     }
@@ -571,7 +583,8 @@ mod tests {
 
     #[test]
     fn attributes_and_entities() {
-        let doc = parse(r#"<a href="https://x.pt/?a=1&amp;b=2" title='Olá &quot;mundo&quot;'>link</a>"#);
+        let doc =
+            parse(r#"<a href="https://x.pt/?a=1&amp;b=2" title='Olá &quot;mundo&quot;'>link</a>"#);
         let a = find(&doc, "a").unwrap();
         assert_eq!(a.attr("href"), Some("https://x.pt/?a=1&b=2"));
         assert_eq!(a.attr("title"), Some("Olá \"mundo\""));
@@ -600,7 +613,13 @@ mod tests {
     fn comments_and_implicit_p_close() {
         let doc = parse("<!-- nota --><p>um<p>dois");
         let body = find(&doc, "body").unwrap();
-        assert_eq!(body.children().iter().filter(|n| n.tag() == Some("p")).count(), 2);
+        assert_eq!(
+            body.children()
+                .iter()
+                .filter(|n| n.tag() == Some("p"))
+                .count(),
+            2
+        );
     }
 
     #[test]

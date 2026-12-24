@@ -364,7 +364,12 @@ impl Browser {
             None => return,
         };
         if !self.extensions[idx].enabled {
-            Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some("extensão desativada"));
+            Self::reply_ext(
+                &self.extensions[idx].view,
+                &call_id,
+                Value::Null,
+                Some("extensão desativada"),
+            );
             return;
         }
 
@@ -425,7 +430,12 @@ impl Browser {
                     let tab = self.tab_json(pos);
                     Self::reply_ext(&self.extensions[idx].view, &call_id, tab, None);
                 } else {
-                    Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some("separador não encontrado"));
+                    Self::reply_ext(
+                        &self.extensions[idx].view,
+                        &call_id,
+                        Value::Null,
+                        Some("separador não encontrado"),
+                    );
                 }
             }
             "tabs.sendMessage" => {
@@ -440,7 +450,12 @@ impl Browser {
                         let _ = self.tabs[pos].view.evaluate_script(&js);
                         Self::reply_ext(&self.extensions[idx].view, &call_id, json!(true), None);
                     }
-                    None => Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some("separador não encontrado")),
+                    None => Self::reply_ext(
+                        &self.extensions[idx].view,
+                        &call_id,
+                        Value::Null,
+                        Some("separador não encontrado"),
+                    ),
                 }
             }
             "storage.local.get" => {
@@ -451,10 +466,10 @@ impl Browser {
                     Value::Array(ref keys) => {
                         let mut obj = serde_json::Map::new();
                         for k in keys {
-                            if let Some(s) = k.as_str() {
-                                if let Some(v) = storage.get(s) {
-                                    obj.insert(s.to_string(), v.clone());
-                                }
+                            if let Some(s) = k.as_str()
+                                && let Some(v) = storage.get(s)
+                            {
+                                obj.insert(s.to_string(), v.clone());
                             }
                         }
                         Value::Object(obj)
@@ -481,7 +496,11 @@ impl Browser {
             "storage.local.remove" => {
                 let keys: Vec<String> = match &args["keys"] {
                     Value::String(s) => vec![s.clone()],
-                    Value::Array(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+                    Value::Array(a) => a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect(),
                     _ => Vec::new(),
                 };
                 if let Some(obj) = self.extensions[idx].storage.as_object_mut() {
@@ -509,7 +528,11 @@ impl Browser {
             "webRequest.addBlockingRule" => {
                 let urls: Vec<String> = match &args["urls"] {
                     Value::String(s) => vec![s.clone()],
-                    Value::Array(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+                    Value::Array(a) => a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect(),
                     _ => Vec::new(),
                 };
                 let action = if let Some(redir) = args["redirectUrl"].as_str() {
@@ -530,32 +553,41 @@ impl Browser {
             }
             "scripting.executeScript" => {
                 let mut count = 0;
-                for file in args["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    if let Some(ext) = self.extensions.iter().find(|e| e.id == source_id) {
-                        if let Some(code) = extensions::read_extension_file(&ext.path, file) {
-                            if let Some(tab) = self.tabs.get(self.active) {
-                                let _ = tab.view.evaluate_script(&code);
-                                count += 1;
-                            }
-                        }
-                    }
-                }
-                if let Some(code) = args["func"].as_str() {
-                    if let Some(tab) = self.tabs.get(self.active) {
-                        let _ = tab.view.evaluate_script(code);
+                for file in args["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if let Some(ext) = self.extensions.iter().find(|e| e.id == source_id)
+                        && let Some(code) = extensions::read_extension_file(&ext.path, file)
+                        && let Some(tab) = self.tabs.get(self.active)
+                    {
+                        let _ = tab.view.evaluate_script(&code);
                         count += 1;
                     }
+                }
+                if let Some(code) = args["func"].as_str()
+                    && let Some(tab) = self.tabs.get(self.active)
+                {
+                    let _ = tab.view.evaluate_script(code);
+                    count += 1;
                 }
                 Self::reply_ext(&self.extensions[idx].view, &call_id, json!(count), None);
             }
             "scripting.insertCSS" => {
                 let mut css = args["css"].as_str().unwrap_or("").to_string();
-                for file in args["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    if let Some(ext) = self.extensions.iter().find(|e| e.id == source_id) {
-                        if let Some(code) = extensions::read_extension_file(&ext.path, file) {
-                            css.push_str(&code);
-                            css.push('\n');
-                        }
+                for file in args["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if let Some(ext) = self.extensions.iter().find(|e| e.id == source_id)
+                        && let Some(code) = extensions::read_extension_file(&ext.path, file)
+                    {
+                        css.push_str(&code);
+                        css.push('\n');
                     }
                 }
                 if !css.is_empty() {
@@ -572,7 +604,8 @@ impl Browser {
             "contextMenus.create" => {
                 let id = args["id"].as_str().unwrap_or("").to_string();
                 let title = args["title"].as_str().unwrap_or(&id).to_string();
-                self.context_menus.retain(|m| !(m.ext_id == source_id && m.id == id));
+                self.context_menus
+                    .retain(|m| !(m.ext_id == source_id && m.id == id));
                 self.context_menus.push(extensions::MenuItem {
                     ext_id: source_id,
                     id: id.clone(),
@@ -583,7 +616,8 @@ impl Browser {
             }
             "contextMenus.remove" => {
                 let id = args["id"].as_str().unwrap_or("");
-                self.context_menus.retain(|m| !(m.ext_id == source_id && m.id == id));
+                self.context_menus
+                    .retain(|m| !(m.ext_id == source_id && m.id == id));
                 Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, None);
                 self.sync_ui();
             }
@@ -617,9 +651,19 @@ impl Browser {
                         let info = json!({ "id": download_id, "url": url, "filename": target.to_string_lossy() });
                         self.notify_extensions("downloads.onCreated", info.clone());
                         self.notify_extensions("downloads.onCompleted", json!({ "id": download_id, "filePath": target.to_string_lossy(), "state": "complete" }));
-                        Self::reply_ext(&self.extensions[idx].view, &call_id, json!(download_id), None);
+                        Self::reply_ext(
+                            &self.extensions[idx].view,
+                            &call_id,
+                            json!(download_id),
+                            None,
+                        );
                     }
-                    Err(e) => Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Null, Some(e.as_str())),
+                    Err(e) => Self::reply_ext(
+                        &self.extensions[idx].view,
+                        &call_id,
+                        Value::Null,
+                        Some(e.as_str()),
+                    ),
                 }
             }
             "notifications.create" => {
@@ -629,14 +673,19 @@ impl Browser {
                 }
                 let title = args["title"].as_str().unwrap_or("").to_string();
                 let message = args["message"].as_str().unwrap_or("").to_string();
-                self.notifications.retain(|n| !(n.ext_id == source_id && n.id == id));
+                self.notifications
+                    .retain(|n| !(n.ext_id == source_id && n.id == id));
                 self.notifications.push(extensions::Notification {
                     ext_id: source_id.clone(),
                     id: id.clone(),
                     title: title.clone(),
                     message: message.clone(),
                 });
-                let text = if title.is_empty() { message } else { format!("{title}: {message}") };
+                let text = if title.is_empty() {
+                    message
+                } else {
+                    format!("{title}: {message}")
+                };
                 let js = format!(
                     "showToast({}, {}, {});",
                     json!(text),
@@ -649,7 +698,8 @@ impl Browser {
             "notifications.clear" => {
                 let id = args["id"].as_str().unwrap_or("");
                 let before = self.notifications.len();
-                self.notifications.retain(|n| !(n.ext_id == source_id && n.id == id));
+                self.notifications
+                    .retain(|n| !(n.ext_id == source_id && n.id == id));
                 let removed = self.notifications.len() < before;
                 self.notify_extensions("notifications.onClosed", json!(id));
                 Self::reply_ext(&self.extensions[idx].view, &call_id, json!(removed), None);
@@ -666,7 +716,12 @@ impl Browser {
                         )
                     })
                     .collect();
-                Self::reply_ext(&self.extensions[idx].view, &call_id, Value::Object(all), None);
+                Self::reply_ext(
+                    &self.extensions[idx].view,
+                    &call_id,
+                    Value::Object(all),
+                    None,
+                );
             }
             "i18n.getMessage" => {
                 let key = args["key"].as_str().unwrap_or("");
@@ -759,10 +814,7 @@ impl Browser {
             self.active = pos;
             self.layout();
             self.sync_ui();
-            self.notify_extensions(
-                "tabs.onActivated",
-                json!({ "tabId": id, "windowId": 1 }),
-            );
+            self.notify_extensions("tabs.onActivated", json!({ "tabId": id, "windowId": 1 }));
         }
     }
 
@@ -931,15 +983,15 @@ impl Browser {
                 self.notify_extensions("notifications.onClicked", json!(id));
             }
             "toggle-extension" => {
-                if let Some(id) = msg["id"].as_str() {
-                    if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == id) {
-                        ext.enabled = !ext.enabled;
-                        let _ = ext.view.set_visible(false);
-                        if !ext.enabled {
-                            self.web_request_rules.retain(|r| r.ext_id != id);
-                        }
-                        self.sync_ui();
+                if let Some(id) = msg["id"].as_str()
+                    && let Some(ext) = self.extensions.iter_mut().find(|e| e.id == id)
+                {
+                    ext.enabled = !ext.enabled;
+                    let _ = ext.view.set_visible(false);
+                    if !ext.enabled {
+                        self.web_request_rules.retain(|r| r.ext_id != id);
                     }
+                    self.sync_ui();
                 }
             }
             "drag-start" => {
@@ -953,7 +1005,7 @@ impl Browser {
                 if let Some((base, sx, sy)) = self.dragging {
                     let x = msg["x"].as_f64().unwrap_or(0.0) * self.scale;
                     let y = msg["y"].as_f64().unwrap_or(0.0) * self.scale;
-                    let _ = self.window.set_outer_position(PhysicalPosition::new(
+                    self.window.set_outer_position(PhysicalPosition::new(
                         base.x + (x - sx).round() as i32,
                         base.y + (y - sy).round() as i32,
                     ));
@@ -1000,9 +1052,22 @@ fn main() {
                     (Ok(html), Ok(css)) => {
                         let gecko = gecko::GeckoEngine::new(&html, &css, 960.0);
                         let w = 960usize;
-                        let h = (gecko.shell.frames.frame(gecko.shell.frames.root).height.ceil().max(200.0) as usize).min(4000);
+                        let h = (gecko
+                            .shell
+                            .frames
+                            .frame(gecko.shell.frames.root)
+                            .height
+                            .ceil()
+                            .max(200.0) as usize)
+                            .min(4000);
                         match gecko.render_png(&args[4], w, h, [28, 27, 34, 255]) {
-                            Ok(()) => println!("[gecko] guardado {} ({}x{}, {} comandos)", args[4], w, h, gecko.shell.display_list.len()),
+                            Ok(()) => println!(
+                                "[gecko] guardado {} ({}x{}, {} comandos)",
+                                args[4],
+                                w,
+                                h,
+                                gecko.shell.display_list.len()
+                            ),
                             Err(e) => eprintln!("[gecko] erro ao guardar PNG: {e}"),
                         }
                     }
@@ -1010,7 +1075,10 @@ fn main() {
                 }
             }
             "--gecko-dump" if args.len() >= 4 => {
-                match (std::fs::read_to_string(&args[2]), std::fs::read_to_string(&args[3])) {
+                match (
+                    std::fs::read_to_string(&args[2]),
+                    std::fs::read_to_string(&args[3]),
+                ) {
                     (Ok(html), Ok(css)) => {
                         let gecko = gecko::GeckoEngine::new(&html, &css, 960.0);
                         print!("{}", gecko.shell.dump_frames());
@@ -1019,7 +1087,10 @@ fn main() {
                 }
             }
             "--dump-layout" if args.len() >= 4 => {
-                match (std::fs::read_to_string(&args[2]), std::fs::read_to_string(&args[3])) {
+                match (
+                    std::fs::read_to_string(&args[2]),
+                    std::fs::read_to_string(&args[3]),
+                ) {
                     (Ok(html), Ok(css)) => {
                         let doc = engine::parser::parse(&html);
                         let sheet = engine::style::parse(&css);
@@ -1033,10 +1104,7 @@ fn main() {
             }
             _ => {}
         }
-        if args[1].starts_with("--dump-")
-            || args[1] == "--render"
-            || args[1] == "--gecko-dump"
-        {
+        if args[1].starts_with("--dump-") || args[1] == "--render" || args[1] == "--gecko-dump" {
             return;
         }
     }
@@ -1140,11 +1208,11 @@ fn main() {
                 }
                 UserEvent::Title { id, title } => {
                     let mut changed = false;
-                    if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id) {
-                        if tab.title != title {
-                            tab.title = title;
-                            changed = true;
-                        }
+                    if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id)
+                        && tab.title != title
+                    {
+                        tab.title = title;
+                        changed = true;
                     }
                     if changed {
                         browser.sync_ui();
@@ -1165,9 +1233,8 @@ fn main() {
                     }
                     if changed {
                         browser.sync_ui();
-                        let info = browser.tab_json(
-                            browser.tabs.iter().position(|t| t.id == id).unwrap_or(0),
-                        );
+                        let info = browser
+                            .tab_json(browser.tabs.iter().position(|t| t.id == id).unwrap_or(0));
                         browser.notify_extensions(
                             "tabs.onUpdated",
                             json!({

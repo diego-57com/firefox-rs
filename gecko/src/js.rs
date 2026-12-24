@@ -42,7 +42,7 @@ fn title_text(dom: &Dom) -> String {
 }
 
 fn make_element(
-    mut context: &mut Context,
+    context: &mut Context,
     dom: &DomRef,
     listeners: &ListenersRef,
     id: NodeId,
@@ -53,7 +53,12 @@ fn make_element(
         _ => ("#text".to_string(), Default::default()),
     };
     // tagName como propriedade de dados (não getter/setter)
-    let _ = obj.set(js_string!("tagName"), js_str_value(&tag.to_uppercase()), false, &mut context);
+    let _ = obj.set(
+        js_string!("tagName"),
+        js_str_value(&tag.to_uppercase()),
+        false,
+        context,
+    );
 
     // textContent: getter/setter ligado ao DOM
     let dom_get = dom.clone();
@@ -91,10 +96,10 @@ fn make_element(
                     let _ = t;
                 }
                 _ => {
-                    if let Some(&child) = d.children(id).first() {
-                        if matches!(d.kind(child), NodeKind::Text(_)) {
-                            d.replace_text(child, value);
-                        }
+                    if let Some(&child) = d.children(id).first()
+                        && matches!(d.kind(child), NodeKind::Text(_))
+                    {
+                        d.replace_text(child, value);
                     }
                 }
             }
@@ -107,7 +112,7 @@ fn make_element(
         .enumerable(true)
         .configurable(true)
         .build();
-    let _ = obj.define_property_or_throw(js_string!("textContent"), desc, &mut context);
+    let _ = obj.define_property_or_throw(js_string!("textContent"), desc, context);
 
     // getAttribute / setAttribute
     let dom_get = dom.clone();
@@ -130,7 +135,12 @@ fn make_element(
         })
     };
     // JsObject::set(key, value, throw, context) - bool = sucesso
-    let _ = obj.set(js_string!("getAttribute"), JsValue::from(get_attr.to_js_function(context.realm())), false, &mut context);
+    let _ = obj.set(
+        js_string!("getAttribute"),
+        JsValue::from(get_attr.to_js_function(context.realm())),
+        false,
+        context,
+    );
 
     let dom_set = dom.clone();
     let set_attr = unsafe {
@@ -149,7 +159,12 @@ fn make_element(
             Ok(JsValue::undefined())
         })
     };
-    let _ = obj.set(js_string!("setAttribute"), JsValue::from(set_attr.to_js_function(context.realm())), false, &mut context);
+    let _ = obj.set(
+        js_string!("setAttribute"),
+        JsValue::from(set_attr.to_js_function(context.realm())),
+        false,
+        context,
+    );
 
     // addEventListener
     let list = listeners.clone();
@@ -170,7 +185,7 @@ fn make_element(
         js_string!("addEventListener"),
         JsValue::from(add.to_js_function(context.realm())),
         false,
-        &mut context,
+        context,
     );
 
     let _ = attrs;
@@ -190,7 +205,12 @@ impl JsRuntime {
         let mut context = Context::default();
 
         // window (propriedade global)
-        let _ = context.global_object().set(js_string!("window"), JsValue::from(true), false, &mut context);
+        let _ = context.global_object().set(
+            js_string!("window"),
+            JsValue::from(true),
+            false,
+            &mut context,
+        );
 
         // document.querySelector
         let dom_q = dom.clone();
@@ -221,7 +241,9 @@ impl JsRuntime {
         let dom_tg = dom.clone();
         let dom_ts = dom.clone();
         let get_title = unsafe {
-            NativeFunction::from_closure(move |_this, _args, _ctx| Ok(js_str_value(&title_text(&dom_tg.borrow()))))
+            NativeFunction::from_closure(move |_this, _args, _ctx| {
+                Ok(js_str_value(&title_text(&dom_tg.borrow())))
+            })
         };
         let set_title = unsafe {
             NativeFunction::from_closure(move |_this, args, ctx| {
@@ -241,7 +263,12 @@ impl JsRuntime {
             .configurable(true)
             .build();
         let _ = doc.define_property_or_throw(js_string!("title"), desc, &mut context);
-        let _ = context.global_object().set(js_string!("document"), JsValue::from(doc), false, &mut context);
+        let _ = context.global_object().set(
+            js_string!("document"),
+            JsValue::from(doc),
+            false,
+            &mut context,
+        );
 
         Self {
             context,
@@ -306,7 +333,12 @@ impl JsRuntime {
                 .collect()
         };
         let event = JsObject::with_object_proto(self.context.realm().intrinsics());
-        let _ = event.set(js_string!("type"), js_str_value(kind), false, &mut self.context);
+        let _ = event.set(
+            js_string!("type"),
+            js_str_value(kind),
+            false,
+            &mut self.context,
+        );
         let _ = event.set(
             js_string!("target"),
             JsValue::from(target as u32),
@@ -316,7 +348,11 @@ impl JsRuntime {
         let mut called = 0;
         for func in snapshot {
             // func é JsObject (closure); chamá-la passando o event como primeiro arg
-            let _ = func.call(&JsValue::undefined(), &[JsValue::from(event.clone())], &mut self.context);
+            let _ = func.call(
+                &JsValue::undefined(),
+                &[JsValue::from(event.clone())],
+                &mut self.context,
+            );
             called += 1;
         }
         called
@@ -335,11 +371,24 @@ mod tests {
         ));
         let mut js = JsRuntime::new(dom);
         assert_eq!(js.execute("document.title").unwrap(), "Antes");
-        assert_eq!(js.execute("document.querySelector('#msg').textContent").unwrap(), "Olá");
+        assert_eq!(
+            js.execute("document.querySelector('#msg').textContent")
+                .unwrap(),
+            "Olá"
+        );
         js.execute("document.title = 'Depois'; document.querySelector('#msg').setAttribute('class', 'novo');").unwrap();
         assert_eq!(js.execute("document.title").unwrap(), "Depois");
         assert_eq!(
-            js.dom().borrow().query_selector("#msg").and_then(|id| js.dom().borrow().attrs(id).and_then(|a| a.get("class")).cloned()).as_deref(),
+            js.dom()
+                .borrow()
+                .query_selector("#msg")
+                .and_then(|id| js
+                    .dom()
+                    .borrow()
+                    .attrs(id)
+                    .and_then(|a| a.get("class"))
+                    .cloned())
+                .as_deref(),
             Some("novo")
         );
     }

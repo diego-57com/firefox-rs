@@ -82,18 +82,38 @@ fn is_inline(tag: &str, style: &StyleMap) -> bool {
     }
     matches!(
         tag,
-        "span" | "a" | "b" | "strong" | "i" | "em" | "u" | "small" | "code" | "mark" | "sub" | "sup"
+        "span"
+            | "a"
+            | "b"
+            | "strong"
+            | "i"
+            | "em"
+            | "u"
+            | "small"
+            | "code"
+            | "mark"
+            | "sub"
+            | "sup"
     )
 }
 
 fn is_ignored(tag: &str, style: &StyleMap) -> bool {
     style.get("display").map(String::as_str) == Some("none")
-        || matches!(tag, "head" | "title" | "meta" | "link" | "script" | "style" | "base")
+        || matches!(
+            tag,
+            "head" | "title" | "meta" | "link" | "script" | "style" | "base"
+        )
 }
 
 fn text_style_of(parent_style: &StyleMap) -> StyleMap {
     let mut s = StyleMap::new();
-    for key in ["color", "font-size", "line-height", "font-family", "font-weight"] {
+    for key in [
+        "color",
+        "font-size",
+        "line-height",
+        "font-family",
+        "font-weight",
+    ] {
         if let Some(v) = parent_style.get(key) {
             s.insert(key.to_string(), v.clone());
         }
@@ -299,7 +319,18 @@ impl FrameTree {
                     None
                 };
                 let cf = self.build(
-                    dom, sheet, child, parent_style, x, cursor, width, parent_font, prev, viewport, false, false,
+                    dom,
+                    sheet,
+                    child,
+                    parent_style,
+                    x,
+                    cursor,
+                    width,
+                    parent_font,
+                    prev,
+                    viewport,
+                    false,
+                    false,
                 );
                 let f = &self.frames[cf];
                 cursor = f.y + f.height;
@@ -348,7 +379,16 @@ impl FrameTree {
 
         if is_flex {
             self.build_flex_children(
-                dom, sheet, id, &child_nodes, &style, content_x, content_y, content_width, font, viewport,
+                dom,
+                sheet,
+                id,
+                &child_nodes,
+                &style,
+                content_x,
+                content_y,
+                content_width,
+                font,
+                viewport,
             );
         } else if child_inline_mode {
             // Elemento inline: medir filhos numa linha e devolver largura do conteúdo.
@@ -357,8 +397,18 @@ impl FrameTree {
             for &child in &child_nodes {
                 let cstyle = Self::child_style(dom, sheet, child, &style, prev_elem);
                 let cf = self.build(
-                    dom, sheet, child, &style, cx, content_y, (content_x + content_width - cx).max(0.0),
-                    font, prev_elem, viewport, true, false,
+                    dom,
+                    sheet,
+                    child,
+                    &style,
+                    cx,
+                    content_y,
+                    (content_x + content_width - cx).max(0.0),
+                    font,
+                    prev_elem,
+                    viewport,
+                    true,
+                    false,
                 );
                 let f = &self.frames[cf];
                 cx = f.x + f.width;
@@ -371,8 +421,10 @@ impl FrameTree {
             let used_w = (cx - content_x + hint).min(content_width);
             self.frames[id].x = outer_x;
             self.frames[id].y = outer_y;
-            self.frames[id].width = used_w + margin.horizontal() + border.horizontal() + padding.horizontal();
-            self.frames[id].height = max_h.max(font * 1.2) + margin.vertical() + border.vertical() + padding.vertical();
+            self.frames[id].width =
+                used_w + margin.horizontal() + border.horizontal() + padding.horizontal();
+            self.frames[id].height =
+                max_h.max(font * 1.2) + margin.vertical() + border.vertical() + padding.vertical();
             self.frames[id].style = style;
             return id;
         } else {
@@ -382,14 +434,15 @@ impl FrameTree {
             let mut line_h = 0.0_f32;
             let line_limit = content_x + content_width;
 
-            let flush_line = |line_x: &mut f32, line_y: &mut f32, line_h: &mut f32, cursor: &mut f32| {
-                if *line_h > 0.0 {
-                    *cursor = (*line_y + *line_h).max(*cursor);
-                }
-                *line_x = content_x;
-                *line_h = 0.0;
-                *line_y = *cursor;
-            };
+            let flush_line =
+                |line_x: &mut f32, line_y: &mut f32, line_h: &mut f32, cursor: &mut f32| {
+                    if *line_h > 0.0 {
+                        *cursor = (*line_y + *line_h).max(*cursor);
+                    }
+                    *line_x = content_x;
+                    *line_h = 0.0;
+                    *line_y = *cursor;
+                };
 
             for &child in &child_nodes {
                 let cstyle = Self::child_style(dom, sheet, child, &style, prev_elem);
@@ -415,10 +468,18 @@ impl FrameTree {
                     content_width
                 };
                 let cf = self.build(
-                    dom, sheet, child, &style,
+                    dom,
+                    sheet,
+                    child,
+                    &style,
                     if child_inline { line_x } else { content_x },
                     if child_inline { line_y } else { cursor },
-                    avail, font, prev_elem, viewport, child_inline, false,
+                    avail,
+                    font,
+                    prev_elem,
+                    viewport,
+                    child_inline,
+                    false,
                 );
                 let f = &self.frames[cf];
                 if child_inline {
@@ -442,7 +503,7 @@ impl FrameTree {
         let explicit_h = style
             .get("height")
             .and_then(|v| parse_length(v, cursor - content_y, font));
-        let content_height = explicit_h.unwrap_or_else(|| cursor - content_y);
+        let content_height = explicit_h.unwrap_or(cursor - content_y);
         let frame = &mut self.frames[id];
         frame.x = outer_x;
         frame.y = outer_y;
@@ -472,8 +533,14 @@ impl FrameTree {
             .get("gap")
             .and_then(|v| parse_length(v, content_width, font))
             .unwrap_or(0.0);
-        let justify = style.get("justify-content").map(String::as_str).unwrap_or("flex-start");
-        let align = style.get("align-items").map(String::as_str).unwrap_or("stretch");
+        let justify = style
+            .get("justify-content")
+            .map(String::as_str)
+            .unwrap_or("flex-start");
+        let align = style
+            .get("align-items")
+            .map(String::as_str)
+            .unwrap_or("stretch");
 
         let mut items: Vec<FrameId> = Vec::new();
         let mut prev_elem: Option<Element<'_>> = None;
@@ -484,9 +551,22 @@ impl FrameTree {
                 continue;
             }
             let cf = self.build(
-                dom, sheet, child, style, content_x, content_y,
-                if column { content_width } else { (content_width * 0.5).max(100.0) },
-                font, prev_elem, viewport, false, true,
+                dom,
+                sheet,
+                child,
+                style,
+                content_x,
+                content_y,
+                if column {
+                    content_width
+                } else {
+                    (content_width * 0.5).max(100.0)
+                },
+                font,
+                prev_elem,
+                viewport,
+                false,
+                true,
             );
             items.push(cf);
             prev_elem = Self::child_element(dom, child);
@@ -497,11 +577,19 @@ impl FrameTree {
 
         let main_total: f32 = items
             .iter()
-            .map(|&i| if column { self.frames[i].height } else { self.frames[i].width })
+            .map(|&i| {
+                if column {
+                    self.frames[i].height
+                } else {
+                    self.frames[i].width
+                }
+            })
             .sum::<f32>()
             + gap * (items.len() - 1) as f32;
         let main_container = if column {
-            style.get("height").and_then(|v| parse_length(v, content_width, font))
+            style
+                .get("height")
+                .and_then(|v| parse_length(v, content_width, font))
         } else {
             Some(content_width)
         };
@@ -510,7 +598,9 @@ impl FrameTree {
             "center" => (free / 2.0, 0.0),
             "flex-end" => (free, 0.0),
             "space-between" if items.len() > 1 => (0.0, free / (items.len() - 1) as f32),
-            "space-around" if !items.is_empty() => (free / (2.0 * items.len() as f32), free / items.len() as f32),
+            "space-around" if !items.is_empty() => {
+                (free / (2.0 * items.len() as f32), free / items.len() as f32)
+            }
             _ => (0.0, 0.0),
         };
         if offset < 0.0 {
@@ -519,12 +609,26 @@ impl FrameTree {
 
         let cross_max = items
             .iter()
-            .map(|&i| if column { self.frames[i].width } else { self.frames[i].height })
+            .map(|&i| {
+                if column {
+                    self.frames[i].width
+                } else {
+                    self.frames[i].height
+                }
+            })
             .fold(0.0_f32, f32::max);
 
         for &i in &items {
-            let item_main = if column { self.frames[i].height } else { self.frames[i].width };
-            let item_cross = if column { self.frames[i].width } else { self.frames[i].height };
+            let item_main = if column {
+                self.frames[i].height
+            } else {
+                self.frames[i].width
+            };
+            let item_cross = if column {
+                self.frames[i].width
+            } else {
+                self.frames[i].height
+            };
             let cross_space = if column { content_width } else { cross_max };
             let cross_offset = match align {
                 "center" => (cross_space - item_cross) / 2.0,
@@ -572,7 +676,9 @@ mod tests {
     #[test]
     fn flex_row_positions_children() {
         let dom = Dom::from_parser(&parser::parse("<div><b>A</b><b>B</b></div>"));
-        let sheet = style::parse("div { display: flex; width: 300px; gap: 10px; } b { width: 50px; height: 20px; }");
+        let sheet = style::parse(
+            "div { display: flex; width: 300px; gap: 10px; } b { width: 50px; height: 20px; }",
+        );
         let tree = FrameTree::reflow(&dom, &sheet, 800.0);
         let bs: Vec<_> = tree.frames.iter().filter(|f| f.name == "b").collect();
         assert_eq!(bs.len(), 2);
@@ -584,7 +690,9 @@ mod tests {
     #[test]
     fn flex_justify_center() {
         let dom = Dom::from_parser(&parser::parse("<div><b>A</b></div>"));
-        let sheet = style::parse("div { display: flex; width: 300px; justify-content: center; } b { width: 50px; height: 20px; }");
+        let sheet = style::parse(
+            "div { display: flex; width: 300px; justify-content: center; } b { width: 50px; height: 20px; }",
+        );
         let tree = FrameTree::reflow(&dom, &sheet, 800.0);
         let b = tree.find_by_name("b").unwrap();
         assert!((b.x - 125.0).abs() < 0.5);
