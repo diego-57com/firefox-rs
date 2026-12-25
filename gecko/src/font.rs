@@ -28,10 +28,13 @@ pub struct RasterizedGlyph {
 pub struct FontBook {
     regular: Option<Font>,
     bold: Option<Font>,
+    /// Cadeia de fallback para símbolos, combining marks, CJK e emoji.
+    fallbacks: Vec<Font>,
 }
 
 impl FontBook {
-    /// Carrega as fontes padrão do Windows (provisório; depois: fontconfig/DirectWrite).
+    /// Carrega as fontes padrão do Windows com cadeia de fallback
+    /// (provisório; depois: fontconfig/DirectWrite).
     pub fn system() -> Self {
         let mut book = Self::default();
         let candidates_regular = [
@@ -56,6 +59,20 @@ impl FontBook {
                 break;
             }
         }
+        let candidates_fallback = [
+            "C:\\Windows\\Fonts\\seguisym.ttf",
+            "C:\\Windows\\Fonts\\seguiemj.ttf",
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        ];
+        for path in candidates_fallback {
+            if let Some(font) = Self::load_file(path) {
+                book.fallbacks.push(font);
+            }
+        }
         book
     }
 
@@ -69,26 +86,32 @@ impl FontBook {
     }
 
     pub fn rasterize(&self, ch: char, size_px: f32, bold: bool) -> Option<RasterizedGlyph> {
-        let font = if bold {
+        let primary = if bold {
             self.bold.as_ref().or(self.regular.as_ref())?
         } else {
             self.regular.as_ref()?
         };
         let size = size_px.clamp(6.0, 96.0);
-        let (metrics, coverage) = font.rasterize(ch, size);
-        if metrics.width == 0 || metrics.height == 0 {
-            return None;
-        }
-        Some(RasterizedGlyph {
-            width: metrics.width,
-            height: metrics.height,
-            advance: metrics.advance_width,
-            mask: GlyphMask {
+        for font in std::iter::once(primary).chain(self.fallbacks.iter()) {
+            if font.lookup_glyph_index(ch) == 0 {
+                continue;
+            }
+            let (metrics, coverage) = font.rasterize(ch, size);
+            if metrics.width == 0 || metrics.height == 0 {
+                continue;
+            }
+            return Some(RasterizedGlyph {
                 width: metrics.width,
                 height: metrics.height,
-                coverage,
-            },
-        })
+                advance: metrics.advance_width,
+                mask: GlyphMask {
+                    width: metrics.width,
+                    height: metrics.height,
+                    coverage,
+                },
+            });
+        }
+        None
     }
 
     /// Mede a largura aproximada de uma string com a fonte carregada.
