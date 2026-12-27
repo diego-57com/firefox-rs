@@ -212,7 +212,7 @@
   tokenizer mantém **4213/4213 (100%)**
 - `FontBook`: cadeia de fallback (Segoe UI Symbols/Emoji, DejaVu) para glifos
   sem cobertura na fonte primária
-- 55 testes no workspace, `clippy -D warnings` e `fmt` limpos
+- 58 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
 ## 2026-12-27 — Tokenizer de script data e tree construction a 83,5% ✅
 
@@ -229,7 +229,8 @@
   mascarava divergências)
 - Conformidade: tokenizer **4214/4214 (100%)**; tree construction
   **419/686 → 573/686 (83,5%)** em casos elegíveis
-- 55 testes no workspace, `clippy -D warnings` e `fmt` limpos
+- Início da integração de `fetch`, `XMLHttpRequest` e `localStorage` (falta experimentalar bem o XHR nas práticas de alto nível)
+- 58 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
 ## 2026-12-27 — Bindings DOM/JS alargadas no `.exe` ✅
 
@@ -245,12 +246,22 @@
   árvore de frames (114x22) e `document.title` é atualizado
 - 57 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
-## Próximos passos
+## 2026-12-27 — Web APIs JS: fetch, XMLHttpRequest, localStorage ✅
 
-- `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises
-- `gecko`: grid, tabelas, `position`, event loop / hit-testing
-- `gecko/net`: HTTP/2, cache em disco, CORS, HSTS
-- Extensões: XPI (zip), `cookies`, `history`, `bookmarks`
-- Fase 2: mais tree construction, html5lib-tests
-- Fase 4: inline layout completo, margin collapse
-- Fase 5: compositor, aceleração GPU
+- `gecko/src/js.rs`:
+  - `Promise.resolve`/`Promise.reject` efetivos via `eval` do contexto
+  - `fetch(url)`: Promise com resposta `{ ok`, `status`, `url`, `text()`, `json()`, cada método devolve uma Promise
+  - `XMLHttpRequest` construtor e métodos básicos (`open`, `addEventListener`, `send`, `readyState`, `status`, `responseText`)
+  - `localStorage`/`sessionStorage`: objetos com `setItem`/`getItem`/`removeItem`/`clear`, chave/valor armazenados como `HashMap<String,String>`
+  - Helpers para criação de Promises via `eval` (`promise_from_source`) e literalização de strings para o `fetch` (`js_quote`)
+  - `XHRRequest` estruturado em um struct (`method`, `url`, `ready`, `response`, `listeners`) para evitar tipos complexos (`Rc<RefCell<(String, String, u16, String, Vec<(String, JsObject)>)>>`)
+- Teste: `js_web_apis_local_storage_fetch` verifica `localStorage`, `fetch` rejeitando (URL inválida), rejeição capturada via `then` e `console.log`
+- 58 testes no workspace (`cargo test --workspace`); clippy e fmt limpos
+
+## Próximos passos (2026-12-27)
+
+- Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
+- Tree construction: atingir 100% no conjunto WPT (de 88%!)
+- Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
+- Servidor de hover e eventos de clique (hit-testing)
+- Network: storage em disco, caching h2, Preflight CORS, WebSocket

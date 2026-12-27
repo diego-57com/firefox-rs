@@ -13,6 +13,7 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use boa_engine::context::Context;
@@ -23,11 +24,239 @@ use boa_engine::property::PropertyDescriptor;
 use boa_engine::{JsArgs, JsValue, Source, js_string};
 
 use crate::dom::{Dom, NodeId, NodeKind};
+use crate::net::NetworkLoader;
 
 type DomRef = Rc<RefCell<Dom>>;
 type ListenersRef = Rc<RefCell<Vec<(String, NodeId, JsObject)>>>;
 type TimersRef = Rc<RefCell<Vec<Option<JsObject>>>>;
 type ConsoleRef = Rc<RefCell<Vec<String>>>;
+type LoaderRef = Rc<RefCell<NetworkLoader>>;
+type StorageRef = Rc<RefCell<HashMap<String, String>>>;
+
+fn js_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn promise_from_source(context: &mut Context, code: &str) -> JsValue {
+    match context.eval(Source::from_bytes(code.as_bytes())) {
+        Ok(v) => v,
+        Err(_) => JsValue::undefined(),
+    }
+}
+
+fn make_storage(context: &mut Context, data: &StorageRef) -> JsObject {
+    let obj = JsObject::with_object_proto(context.realm().intrinsics());
+    let get_item = data.clone();
+    let f = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let key = arg_string(args, 0, ctx);
+            Ok(match get_item.borrow().get(&key) {
+                Some(v) => js_str_value(v),
+                None => JsValue::null(),
+            })
+        })
+    };
+    let _ = obj.set(
+        js_string!("getItem"),
+        JsValue::from(f.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let set_item = data.clone();
+    let f = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            set_item
+                .borrow_mut()
+                .insert(arg_string(args, 0, ctx), arg_string(args, 1, ctx));
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("setItem"),
+        JsValue::from(f.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let rm = data.clone();
+    let f = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            rm.borrow_mut().remove(&arg_string(args, 0, ctx));
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("removeItem"),
+        JsValue::from(f.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let clr = data.clone();
+    let f = unsafe {
+        NativeFunction::from_closure(move |_this, _args, _ctx| {
+            clr.borrow_mut().clear();
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("clear"),
+        JsValue::from(f.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let key_data = data.clone();
+    let g = unsafe {
+        NativeFunction::from_closure(move |_this, _args, _ctx| {
+            Ok(JsValue::from(key_data.borrow().len() as f64))
+        })
+    };
+    let noop =
+        unsafe { NativeFunction::from_closure(move |_this, _args, _ctx| Ok(JsValue::undefined())) };
+    define_accessor(&obj, "length", g, noop, context);
+    obj
+}
+
+#[derive(Clone)]
+struct XhrRequest {
+    method: String,
+    url: String,
+    ready: u16,
+    response: String,
+    listeners: Vec<(String, JsObject)>,
+}
+
+impl XhrRequest {
+    fn new() -> Self {
+        Self {
+            method: String::new(),
+            url: String::new(),
+            ready: 0,
+            response: String::new(),
+            listeners: Vec::new(),
+        }
+    }
+}
+
+fn make_xhr(context: &mut Context, loader: &LoaderRef) -> JsObject {
+    let obj = JsObject::with_object_proto(context.realm().intrinsics());
+    let state: Rc<RefCell<XhrRequest>> = Rc::new(RefCell::new(XhrRequest::new()));
+    let ready_accessor_state = state.clone();
+    let g = unsafe {
+        NativeFunction::from_closure(move |_this, _args, _ctx| {
+            Ok(JsValue::from(
+                if ready_accessor_state.borrow().response.is_empty() {
+                    0.0
+                } else {
+                    4.0
+                },
+            ))
+        })
+    };
+    let noop =
+        unsafe { NativeFunction::from_closure(move |_this, _args, _ctx| Ok(JsValue::undefined())) };
+    define_accessor(&obj, "readyState", g, noop, context);
+
+    for prop in ["status", "responseText", "response"] {
+        let st = state.clone();
+        let g = unsafe {
+            NativeFunction::from_closure(move |_this, _args, _ctx| {
+                let s = st.borrow();
+                match prop {
+                    "status" => Ok(JsValue::from(s.ready as f64)),
+                    _ => Ok(js_str_value(&s.response)),
+                }
+            })
+        };
+        let noop = unsafe {
+            NativeFunction::from_closure(move |_this, _args, _ctx| Ok(JsValue::undefined()))
+        };
+        define_accessor(&obj, prop, g, noop, context);
+    }
+
+    let open_state = state.clone();
+    let open = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let mut s = open_state.borrow_mut();
+            s.method = arg_string(args, 0, ctx).to_ascii_uppercase();
+            s.url = arg_string(args, 1, ctx);
+            s.ready = 0;
+            s.response.clear();
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("open"),
+        JsValue::from(open.to_js_function(context.realm())),
+        false,
+        context,
+    );
+
+    let add_state = state.clone();
+    let add = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let kind = arg_string(args, 0, ctx);
+            if let Some(cb) = args.get_or_undefined(1).as_object() {
+                add_state.borrow_mut().listeners.push((kind, cb.clone()));
+            }
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("addEventListener"),
+        JsValue::from(add.to_js_function(context.realm())),
+        false,
+        context,
+    );
+
+    let send_state = state.clone();
+    let send_loader = loader.clone();
+    let send = unsafe {
+        NativeFunction::from_closure(move |_this, _args, ctx| {
+            let (url, callbacks) = {
+                let mut s = send_state.borrow_mut();
+                s.response.clear();
+                (s.url.clone(), s.listeners.clone())
+            };
+            let result = send_loader.borrow().fetch(&url);
+            let event = JsObject::with_object_proto(ctx.realm().intrinsics());
+            match result {
+                Ok(res) => {
+                    send_state.borrow_mut().ready = res.status;
+                    send_state.borrow_mut().response = res.text();
+                }
+                Err(e) => {
+                    send_state.borrow_mut().ready = 0;
+                    send_state.borrow_mut().response = e;
+                }
+            }
+            for (_kind, cb) in callbacks {
+                let _ = cb.call(&JsValue::undefined(), &[JsValue::from(event.clone())], ctx);
+            }
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("send"),
+        JsValue::from(send.to_js_function(context.realm())),
+        false,
+        context,
+    );
+
+    obj
+}
 
 const NODE_ID_PROP: &str = "__geckoNodeId";
 
@@ -438,6 +667,104 @@ impl JsRuntime {
             &mut context,
         );
 
+        // Rede: fetch() e XMLHttpRequest sobre NetworkLoader
+        let loader: LoaderRef = Rc::new(RefCell::new(NetworkLoader::new()));
+        let fetch_loader = loader.clone();
+        let fetch_fn = unsafe {
+            NativeFunction::from_closure(move |_this, args, ctx| {
+                let url = arg_string(args, 0, ctx);
+                match fetch_loader.borrow().fetch(&url) {
+                    Ok(res) => {
+                        let body = res.text();
+                        let resp = JsObject::with_object_proto(ctx.realm().intrinsics());
+                        let _ = resp.set(
+                            js_string!("ok"),
+                            JsValue::from((200..300).contains(&(res.status))),
+                            false,
+                            ctx,
+                        );
+                        let _ = resp.set(
+                            js_string!("status"),
+                            JsValue::from(res.status as f64),
+                            false,
+                            ctx,
+                        );
+                        let _ = resp.set(js_string!("url"), js_str_value(&res.url), false, ctx);
+                        let body_lit = js_quote(&body);
+                        let body_lit_for_text = body_lit.clone();
+                        let text = NativeFunction::from_closure(move |_this, _args, ctx| {
+                            let code = format!("Promise.resolve({})", body_lit_for_text);
+                            Ok(promise_from_source(ctx, &code))
+                        });
+                        let _ = resp.set(
+                            js_string!("text"),
+                            JsValue::from(text.to_js_function(ctx.realm())),
+                            false,
+                            ctx,
+                        );
+                        let json = NativeFunction::from_closure(move |_this, _args, ctx| {
+                            let code = format!("Promise.resolve(JSON.parse({}))", body_lit.clone());
+                            Ok(promise_from_source(ctx, &code))
+                        });
+                        let _ = resp.set(
+                            js_string!("json"),
+                            JsValue::from(json.to_js_function(ctx.realm())),
+                            false,
+                            ctx,
+                        );
+                        let _ = ctx.global_object().set(
+                            js_string!("__geckoFetchResponse"),
+                            JsValue::from(resp),
+                            false,
+                            ctx,
+                        );
+                        let code = "Promise.resolve(__geckoFetchResponse)".to_string();
+                        Ok(promise_from_source(ctx, &code))
+                    }
+                    Err(e) => {
+                        let code = format!("Promise.reject({})", js_quote(&e));
+                        Ok(promise_from_source(ctx, &code))
+                    }
+                }
+            })
+        };
+        let _ = global.set(
+            js_string!("fetch"),
+            JsValue::from(fetch_fn.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
+        let xhr_loader = loader.clone();
+        let xhr_ctor = unsafe {
+            NativeFunction::from_closure(move |_this, _args, ctx| {
+                Ok(JsValue::from(make_xhr(ctx, &xhr_loader)))
+            })
+        };
+        let _ = global.set(
+            js_string!("XMLHttpRequest"),
+            JsValue::from(xhr_ctor.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
+
+        // localStorage / sessionStorage
+        let local_data: StorageRef = Rc::new(RefCell::new(HashMap::new()));
+        let session_data: StorageRef = Rc::new(RefCell::new(HashMap::new()));
+        let local_obj = make_storage(&mut context, &local_data);
+        let session_obj = make_storage(&mut context, &session_data);
+        let _ = global.set(
+            js_string!("localStorage"),
+            JsValue::from(local_obj),
+            false,
+            &mut context,
+        );
+        let _ = global.set(
+            js_string!("sessionStorage"),
+            JsValue::from(session_obj),
+            false,
+            &mut context,
+        );
+
         // setTimeout(fn, delay, ...args) / clearTimeout(id)
         let timers_set = timers.clone();
         let set_timeout = unsafe {
@@ -826,5 +1153,23 @@ mod tests {
         assert!(!messages.iter().any(|m| m.contains("timer")));
         assert_eq!(js.run_timers(), 1);
         assert!(js.console_messages().iter().any(|m| m.contains("timer")));
+    }
+
+    #[test]
+    fn js_web_apis_local_storage_fetch() {
+        let dom = Dom::from_parser(&parser::parse("<body></body>"));
+        let mut js = JsRuntime::new(dom);
+        js.execute("localStorage.setItem('k', 'v'); localStorage.getItem('k')")
+            .unwrap();
+        assert_eq!(js.execute("localStorage.getItem('k')").unwrap(), "v");
+        assert_eq!(js.execute("sessionStorage.getItem('k')").unwrap(), "null");
+        js.execute("var p = fetch('http://127.0.0.1:1/nope');")
+            .unwrap();
+        assert!(js.execute("typeof p").unwrap().contains("object"));
+        js.execute("p.then(() => {}, e => console.log('fetch-err'))")
+            .unwrap();
+        let messages = js.console_messages();
+        assert!(messages.iter().any(|m| m.contains("fetch-err")));
+        // Nota: fetch apenas devolve uma Promise rejeitada; não há servidor real
     }
 }

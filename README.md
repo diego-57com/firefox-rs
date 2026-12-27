@@ -65,9 +65,10 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - `net`: HTTP/HTTPS (`ureq`), cache HTTP, `CookieJar`, `NetworkLoader`
 - `js`: runtime JavaScript (`boa_engine`) + bindings DOM (`window`, `document`,
   `console`, `setTimeout`/`clearTimeout`, `Promise`/job queue, `createElement`,
-  `createTextNode`, `appendChild`, `removeChild`, `querySelector`/`querySelectorAll`,
+  `createTextNode`, `appendChild`, `removeChild`, `querySelector`/`querySelectorAll` com descendentes,
   `getElementById`, `textContent`, `id`, `className`, `classList`,
-  `getAttribute`/`setAttribute`, `addEventListener`, `document.title`),
+  `getAttribute`/`setAttribute`, `addEventListener`, `document.title`,
+  `localStorage`, `sessionStorage`, `fetch` e `XMLHttpRequest` reais sobre `NetworkLoader`),
   execução de `<script>` inline com reflow após mutações
 - `entities`: tabela oficial WHATWG (2231 entidades), correspondência mais
   longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
@@ -77,7 +78,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
 - `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
-- 57 testes no workspace (`cargo test --workspace`)
+- 58 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
