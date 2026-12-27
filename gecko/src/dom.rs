@@ -116,6 +116,61 @@ impl Dom {
         }
     }
 
+    pub fn remove_attr(&mut self, id: NodeId, name: &str) {
+        if let NodeKind::Element { attrs, .. } = &mut self.nodes[id] {
+            attrs.remove(name);
+        }
+    }
+
+    /// Cria um elemento solto (sem pai), para `createElement` + `appendChild`.
+    pub fn create_element(&mut self, tag: &str) -> NodeId {
+        let id = self.nodes.len();
+        self.nodes.push(NodeKind::Element {
+            tag: tag.to_ascii_lowercase(),
+            attrs: HashMap::new(),
+        });
+        self.parent.push(None);
+        self.children.push(Vec::new());
+        id
+    }
+
+    /// Cria um nó de texto solto, para `createTextNode`.
+    pub fn create_text(&mut self, text: &str) -> NodeId {
+        let id = self.nodes.len();
+        self.nodes.push(NodeKind::Text(text.to_string()));
+        self.parent.push(None);
+        self.children.push(Vec::new());
+        id
+    }
+
+    /// Anexa um nó existente a `parent`, destacando-o do pai anterior.
+    pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
+        if let Some(old) = self.parent[child] {
+            self.children[old].retain(|&c| c != child);
+        }
+        self.parent[child] = Some(parent);
+        self.children[parent].push(child);
+    }
+
+    pub fn remove_child(&mut self, parent: NodeId, child: NodeId) {
+        if self.parent[child] == Some(parent) {
+            self.children[parent].retain(|&c| c != child);
+            self.parent[child] = None;
+        }
+    }
+
+    /// Substitui todo o conteúdo de um nó por um único nó de texto.
+    pub fn set_text_content(&mut self, id: NodeId, text: String) {
+        for c in std::mem::take(&mut self.children[id]) {
+            self.parent[c] = None;
+        }
+        if !text.is_empty() {
+            let child = self.create_text(&text);
+            self.parent[child] = Some(id);
+            self.children[id].push(child);
+        }
+    }
+
     /// Cria e anexa um elemento a um nó pai, devolvendo o seu `NodeId`.
     pub fn append_element(&mut self, parent: NodeId, tag: &str) -> NodeId {
         let id = self.nodes.len();
@@ -215,31 +270,53 @@ impl Dom {
         }
     }
 
-    /// Pesquisa simples por seletor (`tag`, `.classe`, `#id`).
-    pub fn query_selector(&self, selector: &str) -> Option<NodeId> {
-        let sel = selector.trim();
-        for (id, node) in self.nodes.iter().enumerate() {
-            let Some((tag, attrs)) = (match node {
-                NodeKind::Element { tag, attrs } => Some((tag.as_str(), attrs)),
-                _ => None,
-            }) else {
+    fn matches_simple(&self, id: NodeId, sel: &str) -> bool {
+        let Some(NodeKind::Element { tag, attrs }) = self.nodes.get(id) else {
+            return false;
+        };
+        if let Some(cls) = sel.strip_prefix('.') {
+            attrs
+                .get("class")
+                .is_some_and(|c| c.split_whitespace().any(|x| x == cls))
+        } else if let Some(ident) = sel.strip_prefix('#') {
+            attrs.get("id").map(String::as_str) == Some(ident)
+        } else {
+            tag == sel
+        }
+    }
+
+    /// Pesquisa por seletor (`tag`, `.classe`, `#id` e descendentes), por ordem documental.
+    pub fn query_selector_all(&self, selector: &str) -> Vec<NodeId> {
+        let parts: Vec<&str> = selector.split_whitespace().collect();
+        if parts.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for id in 0..self.nodes.len() {
+            if !self.matches_simple(id, parts[parts.len() - 1]) {
                 continue;
-            };
-            let matches = if let Some(cls) = sel.strip_prefix('.') {
-                attrs
-                    .get("class")
-                    .map(|c| c.split_whitespace().any(|x| x == cls))
-                    .unwrap_or(false)
-            } else if let Some(ident) = sel.strip_prefix('#') {
-                attrs.get("id").map(String::as_str) == Some(ident)
-            } else {
-                tag == sel
-            };
-            if matches {
-                return Some(id);
+            }
+            // Verifica os ancestrais contra os seletores anteriores, da direita para a esquerda.
+            let mut wanted = parts.len() - 1;
+            let mut cur = self.parent[id];
+            while wanted > 0 {
+                let Some(p) = cur else {
+                    break;
+                };
+                if self.matches_simple(p, parts[wanted - 1]) {
+                    wanted -= 1;
+                }
+                cur = self.parent[p];
+            }
+            if wanted == 0 {
+                out.push(id);
             }
         }
-        None
+        out
+    }
+
+    pub fn query_selector(&self, selector: &str) -> Option<NodeId> {
+        self.query_selector_all(selector).into_iter().next()
     }
 }
 

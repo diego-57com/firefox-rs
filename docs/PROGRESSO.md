@@ -231,6 +231,20 @@
   **419/686 → 573/686 (83,5%)** em casos elegíveis
 - 55 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
+## 2026-12-27 — Bindings DOM/JS alargadas no `.exe` ✅
+
+- `gecko/src/dom.rs`: `create_element`, `create_text`, `append_child`,
+  `remove_child`, `remove_attr`, `set_text_content`, `query_selector_all` com
+  combinadores de descendência
+- `gecko/src/js.rs`: `window` passa a ser o objeto global; `document.createElement`,
+  `createTextNode`, `getElementById`, `querySelectorAll`, `body`/`head`,
+  `id`/`className`/`classList`, `appendChild`/`removeChild`, `console.log/warn/error`,
+  `setTimeout`/`clearTimeout` e drena da fila de microtasks (`context.run_jobs()`)
+  para `Promise`
+- Verificado no `.exe` com `--gecko-dump`: `<p>` criado por `<script>` entra na
+  árvore de frames (114x22) e `document.title` é atualizado
+- 57 testes no workspace, `clippy -D warnings` e `fmt` limpos
+
 ## Próximos passos
 
 - `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises

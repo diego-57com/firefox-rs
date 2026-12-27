@@ -1,9 +1,11 @@
 //! Fase 6: runtime JavaScript do Gecko (Boa) + bindings DOM.
 //!
-//! Expõe `document`, `window`, `Element` (`tagName`, `textContent`,
-//! `getAttribute`, `setAttribute`, `querySelector`, `addEventListener`) e
-//! executa `<script>` do documento. O `Dom` é partilhado com o Rust por
-//! `Rc<RefCell<Dom>>`, para que alterações feitas por JS afetem o Reflow.
+//! Expõe `window`, `document`, `console`, `setTimeout`, `Promise` (job queue)
+//! e `Element` (`tagName`, `textContent`, `id`, `className`, `classList`,
+//! `getAttribute`, `setAttribute`, `appendChild`, `removeChild`,
+//! `querySelector`, `querySelectorAll`, `addEventListener`).
+//! O `Dom` é partilhado com o Rust por `Rc<RefCell<Dom>>`, para que alterações
+//! feitas por JS afetem o Reflow.
 //!
 //! Compatível com boa_engine 0.22 (`Context` sem lifetime, `NativeFunction`,
 //! `JsArgs`, `JsObject::set`, `define_property_or_throw`, `JsObject::with_object_proto`).
@@ -16,6 +18,7 @@ use std::rc::Rc;
 use boa_engine::context::Context;
 use boa_engine::native_function::NativeFunction;
 use boa_engine::object::JsObject;
+use boa_engine::object::builtins::JsArray;
 use boa_engine::property::PropertyDescriptor;
 use boa_engine::{JsArgs, JsValue, Source, js_string};
 
@@ -23,9 +26,46 @@ use crate::dom::{Dom, NodeId, NodeKind};
 
 type DomRef = Rc<RefCell<Dom>>;
 type ListenersRef = Rc<RefCell<Vec<(String, NodeId, JsObject)>>>;
+type TimersRef = Rc<RefCell<Vec<Option<JsObject>>>>;
+type ConsoleRef = Rc<RefCell<Vec<String>>>;
+
+const NODE_ID_PROP: &str = "__geckoNodeId";
 
 fn js_str_value(s: &str) -> JsValue {
     JsValue::from(js_string!(s))
+}
+
+fn arg_string(args: &[JsValue], idx: usize, ctx: &mut Context) -> String {
+    args.get_or_undefined(idx)
+        .to_string(ctx)
+        .map(|s| s.to_std_string_escaped())
+        .unwrap_or_default()
+}
+
+fn node_id_of(obj: &JsObject, ctx: &mut Context) -> Option<NodeId> {
+    let v = obj.get(js_string!(NODE_ID_PROP), ctx).ok()?;
+    let n = v.as_number()?;
+    if n.is_finite() && n >= 0.0 {
+        Some(n as usize)
+    } else {
+        None
+    }
+}
+
+fn define_accessor(
+    obj: &JsObject,
+    name: &str,
+    getter: NativeFunction,
+    setter: NativeFunction,
+    context: &mut Context,
+) {
+    let desc = PropertyDescriptor::builder()
+        .get(getter.to_js_function(context.realm()))
+        .set(setter.to_js_function(context.realm()))
+        .enumerable(true)
+        .configurable(true)
+        .build();
+    let _ = obj.define_property_or_throw(js_string!(name), desc, context);
 }
 
 fn title_text(dom: &Dom) -> String {
@@ -41,6 +81,22 @@ fn title_text(dom: &Dom) -> String {
         .unwrap_or_default()
 }
 
+fn text_content(dom: &Dom, id: NodeId) -> String {
+    match dom.kind(id) {
+        NodeKind::Text(t) => t.clone(),
+        _ => dom
+            .children(id)
+            .iter()
+            .filter_map(|&c| match dom.kind(c) {
+                NodeKind::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// Constrói o objeto JS de um nó DOM, com `tagName`, propriedades e métodos.
 fn make_element(
     context: &mut Context,
     dom: &DomRef,
@@ -48,81 +104,167 @@ fn make_element(
     id: NodeId,
 ) -> JsObject {
     let obj = JsObject::with_object_proto(context.realm().intrinsics());
-    let (tag, attrs) = match dom.borrow().kind(id) {
-        NodeKind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
-        _ => ("#text".to_string(), Default::default()),
+    let tag = match dom.borrow().kind(id) {
+        NodeKind::Element { tag, .. } => tag.clone(),
+        _ => "#text".to_string(),
     };
-    // tagName como propriedade de dados (não getter/setter)
+    let _ = obj.set(
+        js_string!(NODE_ID_PROP),
+        JsValue::from(id as f64),
+        false,
+        context,
+    );
     let _ = obj.set(
         js_string!("tagName"),
         js_str_value(&tag.to_uppercase()),
         false,
         context,
     );
+    let _ = obj.set(
+        js_string!("nodeType"),
+        JsValue::from(
+            if matches!(dom.borrow().kind(id), NodeKind::Element { .. }) {
+                1
+            } else {
+                3
+            },
+        ),
+        false,
+        context,
+    );
 
-    // textContent: getter/setter ligado ao DOM
+    // textContent (getter/setter ligado ao DOM)
     let dom_get = dom.clone();
-    let dom_set = dom.clone();
     let getter = unsafe {
         NativeFunction::from_closure(move |_this, _args, _ctx| {
-            let d = dom_get.borrow();
-            let text = match d.kind(id) {
-                NodeKind::Text(t) => t.clone(),
-                _ => d
-                    .children(id)
-                    .iter()
-                    .filter_map(|&c| match d.kind(c) {
-                        NodeKind::Text(t) => Some(t.clone()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            };
-            Ok(js_str_value(&text))
+            Ok(js_str_value(&text_content(&dom_get.borrow(), id)))
         })
     };
+    let dom_set = dom.clone();
     let setter = unsafe {
         NativeFunction::from_closure(move |_this, args, ctx| {
-            let value = args
-                .get_or_undefined(0)
-                .to_string(ctx)
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
-            let mut d = dom_set.borrow_mut();
-            match d.kind(id) {
-                NodeKind::Text(t) => {
-                    // Substituir nó de texto não é simples sem reconstrução;
-                    // guardar alteração no atributo de texto para fins de teste.
-                    let _ = t;
-                }
-                _ => {
-                    if let Some(&child) = d.children(id).first()
-                        && matches!(d.kind(child), NodeKind::Text(_))
-                    {
-                        d.replace_text(child, value);
-                    }
-                }
-            }
+            let value = arg_string(args, 0, ctx);
+            dom_set.borrow_mut().set_text_content(id, value);
             Ok(JsValue::undefined())
         })
     };
-    let desc = PropertyDescriptor::builder()
-        .get(getter.to_js_function(context.realm()))
-        .set(setter.to_js_function(context.realm()))
-        .enumerable(true)
-        .configurable(true)
-        .build();
-    let _ = obj.define_property_or_throw(js_string!("textContent"), desc, context);
+    define_accessor(&obj, "textContent", getter, setter, context);
 
-    // getAttribute / setAttribute
+    // id / className (espelham atributos)
+    for (prop, attr) in [("id", "id"), ("className", "class")] {
+        let dom_get = dom.clone();
+        let g = unsafe {
+            NativeFunction::from_closure(move |_this, _args, _ctx| {
+                let val = dom_get
+                    .borrow()
+                    .attrs(id)
+                    .and_then(|a| a.get(attr))
+                    .cloned()
+                    .unwrap_or_default();
+                Ok(js_str_value(&val))
+            })
+        };
+        let dom_set = dom.clone();
+        let attr_owned = attr.to_string();
+        let s = unsafe {
+            NativeFunction::from_closure(move |_this, args, ctx| {
+                let value = arg_string(args, 0, ctx);
+                dom_set.borrow_mut().set_attr(id, attr_owned.clone(), value);
+                Ok(JsValue::undefined())
+            })
+        };
+        define_accessor(&obj, prop, g, s, context);
+    }
+
+    // classList: add / remove / contains / toggle
+    let cl = JsObject::with_object_proto(context.realm().intrinsics());
+    let dom_cl = dom.clone();
+    let cl_add = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let mut d = dom_cl.borrow_mut();
+            let mut list = d
+                .attrs(id)
+                .and_then(|a| a.get("class"))
+                .cloned()
+                .unwrap_or_default();
+            for i in 0..args.len() {
+                let c = arg_string(args, i, ctx);
+                if !list.split_whitespace().any(|x| x == c) {
+                    if !list.is_empty() {
+                        list.push(' ');
+                    }
+                    list.push_str(&c);
+                }
+            }
+            d.set_attr(id, "class".into(), list);
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = cl.set(
+        js_string!("add"),
+        JsValue::from(cl_add.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let dom_cl = dom.clone();
+    let cl_remove = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let mut d = dom_cl.borrow_mut();
+            let list = d
+                .attrs(id)
+                .and_then(|a| a.get("class"))
+                .cloned()
+                .unwrap_or_default();
+            let mut keep: Vec<String> = list
+                .split_whitespace()
+                .map(String::from)
+                .filter(|c| {
+                    (0..args.len()).all(|i| {
+                        let r = args
+                            .get_or_undefined(i)
+                            .to_string(ctx)
+                            .map(|s| s.to_std_string_escaped())
+                            .unwrap_or_default();
+                        r != *c
+                    })
+                })
+                .collect();
+            keep.dedup();
+            d.set_attr(id, "class".into(), keep.join(" "));
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = cl.set(
+        js_string!("remove"),
+        JsValue::from(cl_remove.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let dom_cl = dom.clone();
+    let cl_contains = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let c = arg_string(args, 0, ctx);
+            let has = dom_cl
+                .borrow()
+                .attrs(id)
+                .and_then(|a| a.get("class"))
+                .is_some_and(|list| list.split_whitespace().any(|x| x == c));
+            Ok(JsValue::from(has))
+        })
+    };
+    let _ = cl.set(
+        js_string!("contains"),
+        JsValue::from(cl_contains.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let _ = obj.set(js_string!("classList"), JsValue::from(cl), false, context);
+
+    // getAttribute / setAttribute / removeAttribute
     let dom_get = dom.clone();
     let get_attr = unsafe {
         NativeFunction::from_closure(move |_this, args, ctx| {
-            let name = args
-                .get_or_undefined(0)
-                .to_string(ctx)
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
+            let name = arg_string(args, 0, ctx);
             let val = dom_get
                 .borrow()
                 .attrs(id)
@@ -134,27 +276,17 @@ fn make_element(
             })
         })
     };
-    // JsObject::set(key, value, throw, context) - bool = sucesso
     let _ = obj.set(
         js_string!("getAttribute"),
         JsValue::from(get_attr.to_js_function(context.realm())),
         false,
         context,
     );
-
     let dom_set = dom.clone();
     let set_attr = unsafe {
         NativeFunction::from_closure(move |_this, args, ctx| {
-            let name = args
-                .get_or_undefined(0)
-                .to_string(ctx)
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
-            let value = args
-                .get_or_undefined(1)
-                .to_string(ctx)
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
+            let name = arg_string(args, 0, ctx);
+            let value = arg_string(args, 1, ctx);
             dom_set.borrow_mut().set_attr(id, name, value);
             Ok(JsValue::undefined())
         })
@@ -165,16 +297,77 @@ fn make_element(
         false,
         context,
     );
+    let dom_rm = dom.clone();
+    let rm_attr = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let name = arg_string(args, 0, ctx);
+            dom_rm.borrow_mut().remove_attr(id, &name);
+            Ok(JsValue::undefined())
+        })
+    };
+    let _ = obj.set(
+        js_string!("removeAttribute"),
+        JsValue::from(rm_attr.to_js_function(context.realm())),
+        false,
+        context,
+    );
+
+    // appendChild / removeChild
+    let dom_clone = dom.clone();
+    let list_clone = listeners.clone();
+    let append = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let Some(child_obj) = args.get_or_undefined(0).as_object() else {
+                return Ok(JsValue::null());
+            };
+            let Some(child) = node_id_of(&child_obj, ctx) else {
+                return Ok(args.get_or_undefined(0).clone());
+            };
+            {
+                let mut d = dom_clone.borrow_mut();
+                if d.parent(child).is_some() {
+                    return Ok(JsValue::from(child_obj));
+                }
+                d.append_child(id, child);
+            }
+            Ok(JsValue::from(make_element(
+                ctx,
+                &dom_clone,
+                &list_clone,
+                child,
+            )))
+        })
+    };
+    let _ = obj.set(
+        js_string!("appendChild"),
+        JsValue::from(append.to_js_function(context.realm())),
+        false,
+        context,
+    );
+    let dom_clone = dom.clone();
+    let remove = unsafe {
+        NativeFunction::from_closure(move |_this, args, ctx| {
+            let Some(child_obj) = args.get_or_undefined(0).as_object() else {
+                return Ok(JsValue::null());
+            };
+            if let Some(child) = node_id_of(&child_obj, ctx) {
+                dom_clone.borrow_mut().remove_child(id, child);
+            }
+            Ok(args.get_or_undefined(0).clone())
+        })
+    };
+    let _ = obj.set(
+        js_string!("removeChild"),
+        JsValue::from(remove.to_js_function(context.realm())),
+        false,
+        context,
+    );
 
     // addEventListener
     let list = listeners.clone();
     let add = unsafe {
         NativeFunction::from_closure(move |_this, args, ctx| {
-            let kind = args
-                .get_or_undefined(0)
-                .to_string(ctx)
-                .map(|s| s.to_std_string_escaped())
-                .unwrap_or_default();
+            let kind = arg_string(args, 0, ctx);
             if let Some(func) = args.get_or_undefined(1).as_object() {
                 list.borrow_mut().push((kind, id, func.clone()));
             }
@@ -188,7 +381,6 @@ fn make_element(
         context,
     );
 
-    let _ = attrs;
     obj
 }
 
@@ -196,74 +388,228 @@ pub struct JsRuntime {
     context: Context,
     dom: DomRef,
     listeners: ListenersRef,
+    timers: TimersRef,
+    console: ConsoleRef,
 }
 
 impl JsRuntime {
     pub fn new(dom: Dom) -> Self {
         let dom = Rc::new(RefCell::new(dom));
         let listeners = Rc::new(RefCell::new(Vec::new()));
+        let timers: TimersRef = Rc::new(RefCell::new(Vec::new()));
+        let console: ConsoleRef = Rc::new(RefCell::new(Vec::new()));
         let mut context = Context::default();
 
-        // window (propriedade global)
+        // window aponta para o próprio objeto global.
+        let global = context.global_object().clone();
         let _ = context.global_object().set(
             js_string!("window"),
-            JsValue::from(true),
+            JsValue::from(global.clone()),
             false,
             &mut context,
         );
 
-        // document.querySelector
+        // console.log / warn / error
+        let console_obj = JsObject::with_object_proto(context.realm().intrinsics());
+        for method in ["log", "warn", "error"] {
+            let sink = console.clone();
+            let m = method.to_string();
+            let f = unsafe {
+                NativeFunction::from_closure(move |_this, args, ctx| {
+                    let line = (0..args.len())
+                        .map(|i| arg_string(args, i, ctx))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    sink.borrow_mut().push(format!("[{m}] {line}"));
+                    Ok(JsValue::undefined())
+                })
+            };
+            let _ = console_obj.set(
+                js_string!(method),
+                JsValue::from(f.to_js_function(context.realm())),
+                false,
+                &mut context,
+            );
+        }
+        let _ = global.set(
+            js_string!("console"),
+            JsValue::from(console_obj),
+            false,
+            &mut context,
+        );
+
+        // setTimeout(fn, delay, ...args) / clearTimeout(id)
+        let timers_set = timers.clone();
+        let set_timeout = unsafe {
+            NativeFunction::from_closure(move |_this, args, _ctx| {
+                if let Some(cb) = args.get_or_undefined(0).as_object() {
+                    let mut list = timers_set.borrow_mut();
+                    list.push(Some(cb.clone()));
+                    Ok(JsValue::from(list.len() as f64))
+                } else {
+                    Ok(JsValue::from(0.0))
+                }
+            })
+        };
+        let _ = global.set(
+            js_string!("setTimeout"),
+            JsValue::from(set_timeout.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
+        let timers_clear = timers.clone();
+        let clear_timeout = unsafe {
+            NativeFunction::from_closure(move |_this, args, _ctx| {
+                if let Some(id) = args.get_or_undefined(0).as_number() {
+                    let idx = (id as usize).saturating_sub(1);
+                    let mut list = timers_clear.borrow_mut();
+                    if idx < list.len() {
+                        list[idx] = None;
+                    }
+                }
+                Ok(JsValue::undefined())
+            })
+        };
+        let _ = global.set(
+            js_string!("clearTimeout"),
+            JsValue::from(clear_timeout.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
+
+        //Funções auxiliares de criação de nós
+        let dom_create = dom.clone();
+        let list_create = listeners.clone();
+        let create_element = unsafe {
+            NativeFunction::from_closure(move |_this, args, ctx| {
+                let tag = arg_string(args, 0, ctx);
+                if tag.is_empty() {
+                    return Ok(JsValue::null());
+                }
+                let id = dom_create.borrow_mut().create_element(&tag);
+                Ok(JsValue::from(make_element(
+                    ctx,
+                    &dom_create,
+                    &list_create,
+                    id,
+                )))
+            })
+        };
+        let dom_ct = dom.clone();
+        let list_ct = listeners.clone();
+        let create_text = unsafe {
+            NativeFunction::from_closure(move |_this, args, ctx| {
+                let text = arg_string(args, 0, ctx);
+                let id = dom_ct.borrow_mut().create_text(&text);
+                Ok(JsValue::from(make_element(ctx, &dom_ct, &list_ct, id)))
+            })
+        };
+
+        // document.querySelector / querySelectorAll / getElementById
         let dom_q = dom.clone();
         let list_q = listeners.clone();
         let query = unsafe {
             NativeFunction::from_closure(move |_this, args, ctx| {
-                let selector = args
-                    .get_or_undefined(0)
-                    .to_string(ctx)
-                    .map(|s| s.to_std_string_escaped())
-                    .unwrap_or_default();
+                let selector = arg_string(args, 0, ctx);
                 match dom_q.borrow().query_selector(&selector) {
                     Some(id) => Ok(JsValue::from(make_element(ctx, &dom_q, &list_q, id))),
                     None => Ok(JsValue::null()),
                 }
             })
         };
-        // Criação do objeto document
+        let dom_qa = dom.clone();
+        let list_qa = listeners.clone();
+        let query_all = unsafe {
+            NativeFunction::from_closure(move |_this, args, ctx| {
+                let selector = arg_string(args, 0, ctx);
+                let ids = dom_qa.borrow().query_selector_all(&selector);
+                let arr = JsArray::new(ctx).unwrap_or_else(|_| unreachable!());
+                for id in ids {
+                    let _ = arr.push(JsValue::from(make_element(ctx, &dom_qa, &list_qa, id)), ctx);
+                }
+                Ok(JsValue::from(arr))
+            })
+        };
+        let dom_id = dom.clone();
+        let list_id = listeners.clone();
+        let by_id = unsafe {
+            NativeFunction::from_closure(move |_this, args, ctx| {
+                let ident = arg_string(args, 0, ctx);
+                match dom_id.borrow().query_selector(&format!("#{ident}")) {
+                    Some(id) => Ok(JsValue::from(make_element(ctx, &dom_id, &list_id, id))),
+                    None => Ok(JsValue::null()),
+                }
+            })
+        };
+
         let doc = JsObject::with_object_proto(context.realm().intrinsics());
+        let _ = doc.set(
+            js_string!("createElement"),
+            JsValue::from(create_element.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
+        let _ = doc.set(
+            js_string!("createTextNode"),
+            JsValue::from(create_text.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
         let _ = doc.set(
             js_string!("querySelector"),
             JsValue::from(query.to_js_function(context.realm())),
             false,
             &mut context,
         );
+        let _ = doc.set(
+            js_string!("querySelectorAll"),
+            JsValue::from(query_all.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
+        let _ = doc.set(
+            js_string!("getElementById"),
+            JsValue::from(by_id.to_js_function(context.realm())),
+            false,
+            &mut context,
+        );
 
-        // document.title getter/setter
+        // document.title / document.body / document.head
         let dom_tg = dom.clone();
-        let dom_ts = dom.clone();
         let get_title = unsafe {
             NativeFunction::from_closure(move |_this, _args, _ctx| {
                 Ok(js_str_value(&title_text(&dom_tg.borrow())))
             })
         };
+        let dom_ts = dom.clone();
         let set_title = unsafe {
             NativeFunction::from_closure(move |_this, args, ctx| {
-                let value = args
-                    .get_or_undefined(0)
-                    .to_string(ctx)
-                    .map(|s| s.to_std_string_escaped())
-                    .unwrap_or_default();
+                let value = arg_string(args, 0, ctx);
                 dom_ts.borrow_mut().set_title_text(value);
                 Ok(JsValue::undefined())
             })
         };
-        let desc = PropertyDescriptor::builder()
-            .get(get_title.to_js_function(context.realm()))
-            .set(set_title.to_js_function(context.realm()))
-            .enumerable(true)
-            .configurable(true)
-            .build();
-        let _ = doc.define_property_or_throw(js_string!("title"), desc, &mut context);
-        let _ = context.global_object().set(
+        define_accessor(&doc, "title", get_title, set_title, &mut context);
+
+        for tag in ["body", "head"] {
+            let dom_el = dom.clone();
+            let list_el = listeners.clone();
+            let t = tag.to_string();
+            let g = unsafe {
+                NativeFunction::from_closure(move |_this, _args, ctx| {
+                    match dom_el.borrow().query_selector(&t) {
+                        Some(id) => Ok(JsValue::from(make_element(ctx, &dom_el, &list_el, id))),
+                        None => Ok(JsValue::null()),
+                    }
+                })
+            };
+            let noop = unsafe {
+                NativeFunction::from_closure(move |_this, _args, _ctx| Ok(JsValue::undefined()))
+            };
+            define_accessor(&doc, tag, g, noop, &mut context);
+        }
+
+        let _ = global.set(
             js_string!("document"),
             JsValue::from(doc),
             false,
@@ -274,6 +620,8 @@ impl JsRuntime {
             context,
             dom,
             listeners,
+            timers,
+            console,
         }
     }
 
@@ -281,19 +629,35 @@ impl JsRuntime {
         self.dom.clone()
     }
 
-    /// Executa código JavaScript e devolve o resultado como string.
+    pub fn console_messages(&self) -> Vec<String> {
+        self.console.borrow().clone()
+    }
+
+    /// Executa código JavaScript e drena a fila de microtasks (Promises).
     pub fn execute(&mut self, code: &str) -> Result<String, String> {
         let value = self
             .context
             .eval(Source::from_bytes(code))
             .map_err(|e| format!("JS: {e}"))?;
+        let _ = self.context.run_jobs();
         value
             .to_string(&mut self.context)
             .map(|s| s.to_std_string_escaped())
             .map_err(|e| format!("JS: {e}"))
     }
 
-    /// Executa todos os `<script>` inline do documento, por ordem.
+    /// Executa os callbacks registados por `setTimeout` e drena microtasks.
+    pub fn run_timers(&mut self) -> usize {
+        let pending = std::mem::take(&mut *self.timers.borrow_mut());
+        let count = pending.iter().filter(|cb| cb.is_some()).count();
+        for cb in pending.into_iter().flatten() {
+            let _ = cb.call(&JsValue::undefined(), &[], &mut self.context);
+            let _ = self.context.run_jobs();
+        }
+        count
+    }
+
+    /// Executa todos os `<script>` inline do documento e os timers seguintes.
     pub fn run_document_scripts(&mut self) -> usize {
         fn collect(d: &Dom, id: NodeId, out: &mut Vec<String>) {
             if d.tag(id) == Some("script") {
@@ -319,6 +683,7 @@ impl JsRuntime {
                 ran += 1;
             }
         }
+        self.run_timers();
         ran
     }
 
@@ -347,7 +712,6 @@ impl JsRuntime {
         );
         let mut called = 0;
         for func in snapshot {
-            // func é JsObject (closure); chamá-la passando o event como primeiro arg
             let _ = func.call(
                 &JsValue::undefined(),
                 &[JsValue::from(event.clone())],
@@ -355,6 +719,7 @@ impl JsRuntime {
             );
             called += 1;
         }
+        let _ = self.context.run_jobs();
         called
     }
 }
@@ -412,5 +777,54 @@ mod tests {
         let mut js = JsRuntime::new(dom);
         assert_eq!(js.run_document_scripts(), 1);
         assert_eq!(js.execute("document.title").unwrap(), "por JS");
+    }
+
+    #[test]
+    fn create_element_append_child_and_text_content() {
+        let dom = Dom::from_parser(&parser::parse("<body><div id='caixa'></div></body>"));
+        let mut js = JsRuntime::new(dom);
+        js.execute("const el = document.createElement('span');")
+            .unwrap();
+        assert_eq!(js.execute("el.tagName").unwrap(), "SPAN");
+        js.execute("el.id = 'novo';").unwrap();
+        js.execute("el.textContent = 'Olá';").unwrap();
+        js.execute("document.getElementById('caixa').appendChild(el);")
+            .unwrap();
+        assert_eq!(
+            js.execute("document.querySelector('#caixa #novo').textContent")
+                .unwrap(),
+            "Olá"
+        );
+        js.execute("document.querySelectorAll('span').length")
+            .unwrap();
+        assert_eq!(
+            js.execute("document.querySelectorAll('span').length")
+                .unwrap(),
+            "1"
+        );
+        js.execute("document.getElementById('novo').classList.add('ativo');")
+            .unwrap();
+        assert_eq!(
+            js.execute("document.getElementById('novo').className")
+                .unwrap(),
+            "ativo"
+        );
+    }
+
+    #[test]
+    fn console_set_timeout_and_promises() {
+        let dom = Dom::from_parser(&parser::parse("<body></body>"));
+        let mut js = JsRuntime::new(dom);
+        js.execute(
+            "console.log('inicio'); setTimeout(() => console.log('timer')); \
+             Promise.resolve(42).then(v => console.log('promessa:' + v));",
+        )
+        .unwrap();
+        let messages = js.console_messages();
+        assert!(messages.iter().any(|m| m.contains("inicio")));
+        assert!(messages.iter().any(|m| m.contains("promessa:42")));
+        assert!(!messages.iter().any(|m| m.contains("timer")));
+        assert_eq!(js.run_timers(), 1);
+        assert!(js.console_messages().iter().any(|m| m.contains("timer")));
     }
 }

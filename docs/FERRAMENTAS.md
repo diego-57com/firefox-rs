@@ -76,7 +76,7 @@ Medições executadas nesta máquina (2026-12-24):
 
 | Verificação | Resultado |
 |---|---|
-| `cargo test --workspace` | ✅ 55/55 testes (53 unitários + 2 conformidade) |
+| `cargo test --workspace` | ✅ 57/57 testes (55 unitários + 2 conformidade) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 erros, 0 avisos |
 | `cargo fmt --all -- --check` | ✅ limpo |
 | `rust-anything doctor` | ✅ tudo o que é obrigatório está instalado |
@@ -86,7 +86,7 @@ Medições executadas nesta máquina (2026-12-24):
 | Navegação real / sites complexos | ❌ ainda depende de WebView2 |
 | Compositor, GPU, a11y, input/hit-testing | ❌ 0% no motor próprio |
 | Grid, tabelas, `position`, CSS moderno | ❌ por implementar |
-| Motor JS completo + Web APIs (`setTimeout`, Promises, `fetch`, Canvas…) | ❌ apenas base (`document`, `querySelector`, eventos, `<script>` inline) |
+| Motor JS completo + Web APIs (`fetch`, XMLHttpRequest, Canvas…) | ⚠️ base alargada: DOM mutations, `console`, `setTimeout`, `Promise`, eventos; faltam `fetch`/XHR/Canvas |
 
 Estimativa atual: **~19% do Firefox completo em Rust**, **~45% de browser
 utilizável hoje** com o WebView2 provisório. A meta 1:1 ainda está longe; o
