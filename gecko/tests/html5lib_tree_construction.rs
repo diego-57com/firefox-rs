@@ -334,8 +334,14 @@ fn html5lib_tree_construction() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
+    let only_file = std::env::var("CONFORMANCE_FILE").ok();
 
     for file in files {
+        if let Some(ref only) = only_file
+            && !file.file_name().unwrap().to_string_lossy().contains(only)
+        {
+            continue;
+        }
         let content = fs::read_to_string(&file).unwrap();
         let cases = parse_dat(&content);
         let mut f_total = 0usize;

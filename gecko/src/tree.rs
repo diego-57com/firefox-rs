@@ -502,6 +502,40 @@ impl Builder {
     }
 
     fn push_afe(&mut self, id: usize) {
+        // Noah's Ark clause: no máximo 3 elementos de formatação idênticos após o último marcador.
+        let (tag, attrs) = match &self.arena.nodes[id].kind {
+            Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+            _ => {
+                self.afe.push(Afe::Element(id));
+                return;
+            }
+        };
+        let start = self
+            .afe
+            .iter()
+            .rposition(|&e| e == Afe::Marker)
+            .map_or(0, |p| p + 1);
+        let mut first = None;
+        let mut count = 0;
+        for idx in start..self.afe.len() {
+            if let Afe::Element(n) = self.afe[idx]
+                && self.arena.tag(n) == tag
+                && matches!(
+                    &self.arena.nodes[n].kind,
+                    Kind::Element { attrs: a, .. } if *a == attrs
+                )
+            {
+                if first.is_none() {
+                    first = Some(idx);
+                }
+                count += 1;
+            }
+        }
+        if count >= 3
+            && let Some(i) = first
+        {
+            self.afe.remove(i);
+        }
         self.afe.push(Afe::Element(id));
     }
 
@@ -765,10 +799,24 @@ impl Builder {
                 _ => {}
             },
             Token::Text(t) => {
+                // Whitespace e NUL antes do corpo vão para <head>; o resto inicia <body>.
+                let split = t
+                    .find(|c: char| c != '\0' && !c.is_whitespace())
+                    .unwrap_or(t.len());
+                let (prefix, rest) = t.split_at(split);
+                if let Some(head) = self.head
+                    && !prefix.is_empty()
+                {
+                    let id = self.arena.make(Kind::Text(prefix.to_string()));
+                    self.arena.attach(head, None, id);
+                }
+                if rest.is_empty() {
+                    return;
+                }
                 let id = self.insert_element("body", HashMap::new());
                 self.body = Some(id);
                 self.mode = Mode::InBody;
-                self.reprocess(Token::Text(t));
+                self.reprocess(Token::Text(rest.to_string()));
             }
         }
     }
@@ -776,6 +824,10 @@ impl Builder {
     fn process_in_table(&mut self, token: Token) {
         match token {
             Token::Text(t) if !t.chars().all(|c| c.is_whitespace()) => {
+                let t = t.replace('\0', "");
+                if t.is_empty() {
+                    return;
+                }
                 self.foster = true;
                 let (parent, before) = self.appropriate_place();
                 self.foster = false;
@@ -1442,8 +1494,8 @@ impl Builder {
                         }
                         self.insert_element(&name, attrs);
                     }
-                    "caption" | "col" | "colgroup" | "frame" | "head" | "tbody" | "td"
-                    | "tfoot" | "th" | "thead" | "tr" => {}
+                    "caption" | "col" | "colgroup" | "frame" | "frameset" | "head" | "tbody"
+                    | "td" | "tfoot" | "th" | "thead" | "tr" => {}
                     _ => {
                         self.reconstruct_afe();
                         self.insert_element(&name, attrs);
@@ -1556,6 +1608,12 @@ impl Builder {
                     attrs,
                     self_closing: false,
                 }),
+                "hr" => {
+                    if self.current_tag() == "option" {
+                        self.pop();
+                    }
+                    self.insert_void("hr", HashMap::new());
+                }
                 "option" => {
                     if self.current_tag() == "option" {
                         self.pop();
@@ -1609,7 +1667,7 @@ impl Builder {
                 }
                 _ => {}
             },
-            Token::Text(t) => self.insert_text(&t),
+            Token::Text(t) => self.insert_text(&t.replace('\0', "")),
             Token::Comment(c) => self.insert_comment(&c),
             Token::Doctype => {}
         }
@@ -1698,6 +1756,9 @@ impl Builder {
                     {
                         a.extend(attrs);
                     }
+                    let id = self.insert_element("head", HashMap::new());
+                    self.head = Some(id);
+                    self.mode = Mode::InHead;
                 }
                 Token::StartTag { name, attrs, .. } if name == "head" => {
                     let id = self.insert_element("head", attrs.into_iter().collect());

@@ -143,7 +143,15 @@ fn is_void(tag: &str) -> bool {
 fn is_raw_text(tag: &str) -> bool {
     matches!(
         tag,
-        "script" | "style" | "title" | "textarea" | "xmp" | "noembed"
+        "script"
+            | "style"
+            | "title"
+            | "textarea"
+            | "xmp"
+            | "noembed"
+            | "plaintext"
+            | "iframe"
+            | "noframes"
     )
 }
 
@@ -407,6 +415,13 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 tokenize_script(&chars, &mut i, &mut tokens);
                 continue;
             }
+            if tag == "plaintext" {
+                raw_tag = None;
+                let rest: String = chars[i..].iter().collect();
+                tokens.push(Token::Text(rest.replace('\0', "\u{FFFD}")));
+                i = chars.len();
+                continue;
+            }
             if raw_close_at(&chars, i, &tag) {
                 raw_tag = None;
                 continue;
@@ -468,7 +483,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 3
             };
             i = (i + skip).min(chars.len());
-            tokens.push(Token::Comment(comment));
+            tokens.push(Token::Comment(comment.replace('\0', "\u{FFFD}")));
             continue;
         }
 
@@ -509,7 +524,11 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
         // Comentário bogus WHATWG (`<?...>`, `<!...>` mal formado).
         if starts_with_at(&chars, i, "<!") || starts_with_at(&chars, i, "<?") {
             let mut data = String::new();
-            i += 1; // após '<'
+            i += if starts_with_at(&chars, i, "<!") {
+                2
+            } else {
+                1
+            };
             while i < chars.len() && chars[i] != '>' {
                 data.push(chars[i]);
                 i += 1;
@@ -517,7 +536,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             if i < chars.len() {
                 i += 1;
             }
-            tokens.push(Token::Comment(data));
+            tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
             continue;
         }
 
@@ -530,7 +549,15 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             i += 1;
         }
         if name.is_empty() {
-            // '<' literal
+            if is_end {
+                if i < chars.len() && chars[i] == '>' {
+                    i += 1; // `</>` é ignorado
+                } else {
+                    tokens.push(Token::Text("</".to_string()));
+                }
+            } else {
+                tokens.push(Token::Text("<".to_string()));
+            }
             continue;
         }
 
