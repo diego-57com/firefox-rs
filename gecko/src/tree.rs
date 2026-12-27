@@ -20,10 +20,13 @@ enum Mode {
     InBody,
     Text,
     InTable,
+    InColumnGroup,
+    InCaption,
     InTableBody,
     InRow,
     InCell,
     InSelect,
+    InFrameset,
     AfterBody,
     AfterAfterBody,
 }
@@ -278,6 +281,7 @@ struct Builder {
     body: Option<usize>,
     form: Option<usize>,
     reprocess_depth: usize,
+    foster: bool,
 }
 
 impl Builder {
@@ -298,6 +302,7 @@ impl Builder {
             body: None,
             form: None,
             reprocess_depth: 0,
+            foster: false,
         }
     }
 
@@ -311,7 +316,7 @@ impl Builder {
 
     fn appropriate_place(&self) -> (usize, Option<usize>) {
         let current = self.current();
-        if matches!(self.mode, Mode::InTable | Mode::InTableBody | Mode::InRow)
+        if self.foster
             && matches!(
                 self.arena.tag(current),
                 "table" | "tbody" | "tfoot" | "thead" | "tr"
@@ -633,10 +638,6 @@ impl Builder {
 
     fn close_p(&mut self) {
         self.generate_implied_end_tags(Some("p"));
-        if self.current_tag() != "p" {
-            self.insert_element("p", HashMap::new());
-            self.pop();
-        }
         self.pop_until("p");
     }
 
@@ -702,7 +703,14 @@ impl Builder {
 
     fn process_after_head(&mut self, token: Token) {
         match token {
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {
+                if let Some(head) = self.head {
+                    let id = self.arena.make(Kind::Text(t));
+                    self.arena.attach(head, None, id);
+                } else {
+                    self.insert_text(&t);
+                }
+            }
             Token::Comment(c) => self.insert_comment(&c),
             Token::Doctype => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
@@ -718,7 +726,7 @@ impl Builder {
                 }
                 "frameset" => {
                     self.insert_element("frameset", attrs.into_iter().collect());
-                    self.mode = Mode::InBody;
+                    self.mode = Mode::InFrameset;
                 }
                 "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script"
                 | "style" | "template" | "title" => {
@@ -768,7 +776,9 @@ impl Builder {
     fn process_in_table(&mut self, token: Token) {
         match token {
             Token::Text(t) if !t.chars().all(|c| c.is_whitespace()) => {
+                self.foster = true;
                 let (parent, before) = self.appropriate_place();
+                self.foster = false;
                 let id = self.arena.make(Kind::Text(t));
                 self.arena.attach(parent, before, id);
             }
@@ -777,20 +787,22 @@ impl Builder {
             Token::Doctype => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "caption" => {
-                    self.pop_until("table");
+                    self.clear_back_to_table_context("table");
                     self.afe.push(Afe::Marker);
                     self.insert_element("caption", attrs.into_iter().collect());
+                    self.mode = Mode::InCaption;
                 }
                 "colgroup" => {
-                    self.pop_until("table");
+                    self.clear_back_to_table_context("table");
                     self.insert_element("colgroup", attrs.into_iter().collect());
+                    self.mode = Mode::InColumnGroup;
                 }
                 "col" => {
                     self.insert_element("colgroup", HashMap::new());
                     self.insert_void("col", attrs.into_iter().collect());
                 }
                 "tbody" | "tfoot" | "thead" => {
-                    self.pop_until("table");
+                    self.clear_back_to_table_context("table");
                     self.insert_element(&name, attrs.into_iter().collect());
                     self.mode = Mode::InTableBody;
                 }
@@ -824,8 +836,9 @@ impl Builder {
                     let hidden = map
                         .get("type")
                         .is_some_and(|v| v.eq_ignore_ascii_case("hidden"));
+                    self.foster = !hidden;
                     self.insert_void("input", map);
-                    if !hidden {}
+                    self.foster = false;
                 }
                 "form" => {
                     let id = self.insert(Kind::Element {
@@ -835,11 +848,13 @@ impl Builder {
                     self.form = Some(id);
                 }
                 _ => {
+                    self.foster = true;
                     self.process_in_body(Token::StartTag {
                         name,
                         attrs,
                         self_closing: false,
                     });
+                    self.foster = false;
                 }
             },
             Token::EndTag { name } => match name.as_str() {
@@ -852,9 +867,122 @@ impl Builder {
                 "body" | "caption" | "col" | "colgroup" | "html" | "tbody" | "td" | "tfoot"
                 | "th" | "thead" | "tr" => {}
                 _ => {
+                    self.foster = true;
                     self.process_in_body(Token::EndTag { name });
+                    self.foster = false;
                 }
             },
+        }
+    }
+
+    fn close_caption(&mut self) {
+        self.generate_implied_end_tags(None);
+        self.pop_until("caption");
+        self.clear_afe_to_marker();
+        self.mode = Mode::InTable;
+    }
+
+    fn process_in_caption(&mut self, token: Token) {
+        match token {
+            Token::EndTag { ref name } if name == "caption" => {
+                if self.in_table_scope("caption") {
+                    self.close_caption();
+                }
+            }
+            Token::StartTag { ref name, .. }
+                if matches!(
+                    name.as_str(),
+                    "caption"
+                        | "col"
+                        | "colgroup"
+                        | "tbody"
+                        | "td"
+                        | "tfoot"
+                        | "th"
+                        | "thead"
+                        | "tr"
+                ) && self.in_table_scope("caption") =>
+            {
+                self.close_caption();
+                self.reprocess(token);
+            }
+            Token::EndTag { ref name } if name == "table" => {
+                if self.in_table_scope("caption") {
+                    self.close_caption();
+                    self.reprocess(token);
+                }
+            }
+            Token::EndTag { ref name }
+                if matches!(
+                    name.as_str(),
+                    "body"
+                        | "col"
+                        | "colgroup"
+                        | "html"
+                        | "tbody"
+                        | "td"
+                        | "tfoot"
+                        | "th"
+                        | "thead"
+                        | "tr"
+                ) => {}
+            other => self.process_in_body(other),
+        }
+    }
+
+    fn process_in_column_group(&mut self, token: Token) {
+        match token {
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "col" => self.insert_void("col", attrs.into_iter().collect()),
+                "template" => self.process_in_head(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                _ => {
+                    if self.current_tag() == "colgroup" {
+                        self.pop();
+                        self.mode = Mode::InTable;
+                        self.reprocess(Token::StartTag {
+                            name,
+                            attrs,
+                            self_closing: false,
+                        });
+                    }
+                }
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "colgroup" => {
+                    if self.current_tag() == "colgroup" {
+                        self.pop();
+                        self.mode = Mode::InTable;
+                    }
+                }
+                "col" => {}
+                "template" => self.process_in_head(Token::EndTag { name }),
+                _ => {
+                    if self.current_tag() == "colgroup" {
+                        self.pop();
+                        self.mode = Mode::InTable;
+                        self.reprocess(Token::EndTag { name });
+                    }
+                }
+            },
+            Token::Text(t) => {
+                if self.current_tag() == "colgroup" {
+                    self.pop();
+                    self.mode = Mode::InTable;
+                    self.reprocess(Token::Text(t));
+                }
+            }
         }
     }
 
@@ -1308,7 +1436,7 @@ impl Builder {
                         self.reconstruct_afe();
                         self.insert_element(&name, attrs);
                     }
-                    "rp" | "rt" => {
+                    "rb" | "rp" | "rt" | "rtc" => {
                         if self.in_scope("ruby") {
                             self.generate_implied_end_tags(None);
                         }
@@ -1406,6 +1534,8 @@ impl Builder {
                 _ => self.any_other_end_tag(&name),
             },
             Token::Text(text) => {
+                // Na spec destes casos de teste, U+0000 em texto é ignorado.
+                let text = text.replace('\0', "");
                 if self.current_tag() == "plaintext" {
                     self.insert_text(&text);
                 } else {
@@ -1482,6 +1612,35 @@ impl Builder {
             Token::Text(t) => self.insert_text(&t),
             Token::Comment(c) => self.insert_comment(&c),
             Token::Doctype => {}
+        }
+    }
+
+    fn process_in_frameset(&mut self, token: Token) {
+        match token {
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "frameset" => {
+                    self.insert_element("frameset", attrs.into_iter().collect());
+                }
+                "frame" => self.insert_void("frame", attrs.into_iter().collect()),
+                "noframes" => self.process_in_head(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                _ => {}
+            },
+            Token::EndTag { name } if name == "frameset" && self.current_tag() != "html" => {
+                self.pop();
+            }
+            _ => {}
         }
     }
 
@@ -1573,10 +1732,13 @@ impl Builder {
                 Token::Doctype => {}
             },
             Mode::InTable => self.process_in_table(token),
+            Mode::InColumnGroup => self.process_in_column_group(token),
+            Mode::InCaption => self.process_in_caption(token),
             Mode::InTableBody => self.process_in_table_body(token),
             Mode::InRow => self.process_in_row(token),
             Mode::InCell => self.process_in_cell(token),
             Mode::InSelect => self.process_in_select(token),
+            Mode::InFrameset => self.process_in_frameset(token),
             Mode::AfterBody | Mode::AfterAfterBody => match token {
                 Token::Comment(c) => {
                     let root = self.open[0];
@@ -1623,13 +1785,13 @@ pub(crate) fn build(tokens: Vec<Token>) -> Node {
         }
         b.mode = b.original_mode;
     }
-    // EOF: o body é implícito mesmo quando não há conteúdo após <head>.
-    if b.body.is_none() {
-        let id = b.insert_element("body", HashMap::new());
-        b.body = Some(id);
-    }
+    // EOF: fecha os elementos abertos e cria o body implícito sob <html>.
     while b.open.len() > 1 {
         b.pop();
+    }
+    if b.body.is_none() && b.mode != Mode::InFrameset {
+        let id = b.insert_element("body", HashMap::new());
+        b.body = Some(id);
     }
     // Document contém os filhos de <html> (compatibilidade com a API atual).
     let html = b.open[0];

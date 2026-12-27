@@ -269,12 +269,126 @@ fn starts_with_at(chars: &[char], pos: usize, needle: &str) -> bool {
 
 /// Fim válido de um elemento raw text: `</tag` seguido de whitespace, `/` ou `>`.
 fn raw_close_at(chars: &[char], pos: usize, tag: &str) -> bool {
-    if !starts_with_at(chars, pos, &format!("</{tag}")) {
+    let prefix = format!("</{tag}");
+    if chars.len() < pos + prefix.len()
+        || !chars[pos..pos + prefix.len()]
+            .iter()
+            .zip(prefix.chars())
+            .all(|(a, b)| a.eq_ignore_ascii_case(&b))
+    {
         return false;
     }
     match chars.get(pos + 2 + tag.len()) {
-        None => true,
+        None => false,
         Some(c) => c.is_whitespace() || *c == '/' || *c == '>',
+    }
+}
+
+fn starts_with_at_ci(chars: &[char], pos: usize, needle: &str) -> bool {
+    let n: Vec<char> = needle.chars().collect();
+    chars.len() >= pos + n.len()
+        && chars[pos..pos + n.len()]
+            .iter()
+            .zip(n)
+            .all(|(a, b)| a.eq_ignore_ascii_case(&b))
+}
+
+/// Estados `script data`, `script data escaped` e `script data double escaped`.
+fn tokenize_script(chars: &[char], i: &mut usize, tokens: &mut Vec<Token>) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum St {
+        Data,
+        Escaped,
+        DoubleEscaped,
+    }
+    let mut st = St::Data;
+    let mut text = String::new();
+    while *i < chars.len() {
+        match st {
+            St::Data => {
+                if starts_with_at(chars, *i, "<!--") {
+                    text.push_str("<!--");
+                    *i += 4;
+                    st = St::Escaped;
+                } else if raw_close_at(chars, *i, "script") {
+                    if !text.is_empty() {
+                        tokens.push(Token::Text(
+                            std::mem::take(&mut text).replace('\0', "\u{FFFD}"),
+                        ));
+                    }
+                    *i += 2 + "script".len();
+                    consume_end_tag_attrs(chars, i);
+                    tokens.push(Token::EndTag {
+                        name: "script".into(),
+                    });
+                    return;
+                } else {
+                    text.push(chars[*i]);
+                    *i += 1;
+                }
+            }
+            St::Escaped => {
+                if starts_with_at(chars, *i, "-->") {
+                    text.push_str("-->");
+                    *i += 3;
+                    st = St::Data;
+                } else if starts_with_at_ci(chars, *i, "<script")
+                    && matches!(chars.get(*i + 7), Some(c) if c.is_whitespace() || *c == '/' || *c == '>')
+                {
+                    text.push_str(&chars[*i..*i + 7].iter().collect::<String>());
+                    *i += 7;
+                    st = St::DoubleEscaped;
+                } else if raw_close_at(chars, *i, "script") {
+                    if !text.is_empty() {
+                        tokens.push(Token::Text(
+                            std::mem::take(&mut text).replace('\0', "\u{FFFD}"),
+                        ));
+                    }
+                    *i += 2 + "script".len();
+                    consume_end_tag_attrs(chars, i);
+                    tokens.push(Token::EndTag {
+                        name: "script".into(),
+                    });
+                    return;
+                } else {
+                    text.push(chars[*i]);
+                    *i += 1;
+                }
+            }
+            St::DoubleEscaped => {
+                if starts_with_at(chars, *i, "-->") {
+                    text.push_str("-->");
+                    *i += 3;
+                    st = St::Escaped;
+                } else if raw_close_at(chars, *i, "script") {
+                    text.push_str(&chars[*i..*i + 8].iter().collect::<String>());
+                    *i += 8;
+                    st = St::Escaped;
+                } else {
+                    text.push(chars[*i]);
+                    *i += 1;
+                }
+            }
+        }
+    }
+    if !text.is_empty() {
+        tokens.push(Token::Text(text.replace('\0', "\u{FFFD}")));
+    }
+}
+
+fn consume_end_tag_attrs(chars: &[char], i: &mut usize) {
+    let mut quote: Option<char> = None;
+    while *i < chars.len() {
+        match (quote, chars[*i]) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"') | (None, '\'') => quote = Some(chars[*i]),
+            (None, '>') => {
+                *i += 1;
+                break;
+            }
+            _ => {}
+        }
+        *i += 1;
     }
 }
 
@@ -288,6 +402,11 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
         // Texto raw: tudo até `</tag` é texto literal.
         if let Some(tag) = &raw_tag {
             let tag = tag.clone();
+            if tag == "script" {
+                raw_tag = None;
+                tokenize_script(&chars, &mut i, &mut tokens);
+                continue;
+            }
             if raw_close_at(&chars, i, &tag) {
                 raw_tag = None;
                 continue;
@@ -298,6 +417,12 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 i += 1;
             }
             if !text.is_empty() {
+                let text = text.replace('\0', "\u{FFFD}");
+                let text = if matches!(tag.as_str(), "title" | "textarea") {
+                    decode_entities(&text, false)
+                } else {
+                    text
+                };
                 tokens.push(Token::Text(text));
             }
             continue;
@@ -315,12 +440,34 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
 
         if starts_with_at(&chars, i, "<!--") {
             i += 4;
+            // Abrupt-closing-of-empty-comment: `<!-->` e `<!--->`.
+            if i < chars.len() && chars[i] == '>' {
+                i += 1;
+                tokens.push(Token::Comment(String::new()));
+                continue;
+            }
+            if i + 1 < chars.len() && chars[i] == '-' && chars[i + 1] == '>' {
+                i += 2;
+                tokens.push(Token::Comment(String::new()));
+                continue;
+            }
             let mut comment = String::new();
-            while i + 2 < chars.len() && !starts_with_at(&chars, i, "-->") {
+            loop {
+                if starts_with_at(&chars, i, "-->") || starts_with_at(&chars, i, "--!>") {
+                    break;
+                }
+                if i >= chars.len() {
+                    break;
+                }
                 comment.push(chars[i]);
                 i += 1;
             }
-            i = (i + 3).min(chars.len());
+            let skip = if starts_with_at(&chars, i, "--!>") {
+                4
+            } else {
+                3
+            };
+            i = (i + skip).min(chars.len());
             tokens.push(Token::Comment(comment));
             continue;
         }
@@ -388,18 +535,32 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
         }
 
         if is_end {
-            while i < chars.len() && chars[i] != '>' {
+            // Atributos de end tag (ex.: `</script foo=">" dd>`) podem conter `>` entre aspas.
+            let mut quote: Option<char> = None;
+            let mut complete = false;
+            while i < chars.len() {
+                if let Some(q) = quote {
+                    if chars[i] == q {
+                        quote = None;
+                    }
+                } else if chars[i] == '"' || chars[i] == '\'' {
+                    quote = Some(chars[i]);
+                } else if chars[i] == '>' {
+                    i += 1;
+                    complete = true;
+                    break;
+                }
                 i += 1;
             }
-            if i < chars.len() {
-                i += 1;
+            if complete {
+                tokens.push(Token::EndTag { name });
             }
-            tokens.push(Token::EndTag { name });
             continue;
         }
 
         let mut attrs: Vec<(String, String)> = Vec::new();
         let mut self_closing = false;
+        let mut complete = false;
         loop {
             while i < chars.len() && chars[i].is_whitespace() {
                 i += 1;
@@ -409,6 +570,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             }
             if chars[i] == '>' {
                 i += 1;
+                complete = true;
                 break;
             }
             if chars[i] == '/' {
@@ -416,6 +578,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 i += 1;
                 if i < chars.len() && chars[i] == '>' {
                     i += 1;
+                    complete = true;
                     break;
                 }
                 continue;
@@ -455,11 +618,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                         i += 1;
                     }
                 } else {
-                    while i < chars.len()
-                        && !chars[i].is_whitespace()
-                        && chars[i] != '>'
-                        && chars[i] != '/'
-                    {
+                    while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '>' {
                         value.push(chars[i]);
                         i += 1;
                     }
@@ -470,14 +629,16 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             }
         }
 
-        if is_raw_text(&name) && !self_closing {
-            raw_tag = Some(name.clone());
+        if complete {
+            if is_raw_text(&name) && !self_closing {
+                raw_tag = Some(name.clone());
+            }
+            tokens.push(Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            });
         }
-        tokens.push(Token::StartTag {
-            name,
-            attrs,
-            self_closing,
-        });
     }
 
     tokens

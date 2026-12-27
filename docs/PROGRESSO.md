@@ -214,6 +214,23 @@
   sem cobertura na fonte primária
 - 55 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
+## 2026-12-27 — Tokenizer de script data e tree construction a 83,5% ✅
+
+- `gecko/src/parser.rs`: estados WHATWG `script data`, `script data escaped` e
+  `script data double escaped`; `<!-->`/`<!--->` como comentários vazios;
+  fecho de end tag com `>` entre aspas; tag descartada quando EOF antes de `>`;
+  valor de atributo não citado inclui `/`; RCDATA (`title`, `textarea`) decodifica
+  entidades; U+0000 → U+FFFD em raw text
+- `gecko/src/tree.rs`: modos `InCaption`, `InColumnGroup` e `InFrameset`;
+  *clear back to table context*, *foster parenting* restrito a conteúdo
+  mal aninhado, `<rb>`/`<rtc>`, EOF fecha `<head>` antes de criar `<body>`
+- `gecko/tests/html5lib_tree_construction.rs`: comparação **estrita** contra a
+  serialização canónica do dump (antes: round-trip pelo próprio parser, que
+  mascarava divergências)
+- Conformidade: tokenizer **4214/4214 (100%)**; tree construction
+  **419/686 → 573/686 (83,5%)** em casos elegíveis
+- 55 testes no workspace, `clippy -D warnings` e `fmt` limpos
+
 ## Próximos passos
 
 - `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises

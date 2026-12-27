@@ -80,8 +80,8 @@ Medições executadas nesta máquina (2026-12-24):
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 erros, 0 avisos |
 | `cargo fmt --all -- --check` | ✅ limpo |
 | `rust-anything doctor` | ✅ tudo o que é obrigatório está instalado |
-| `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ✅ **4213/4213 = 100,0%** em `Data state` não-double-escaped (37 casos fora desse âmbito) |
-| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ⚠️ **419/686 = 61,1%** dos casos elegíveis (1034 ignorados: fragmentos/scripting/SVG-MathML/template) |
+| `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ✅ **4214/4214 = 100,0%** em `Data state` incluindo `doubleEscaped` (36 casos fora desse âmbito) |
+| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ⚠️ **573/686 = 83,5%** dos casos elegíveis (comparação estrita; 1034 ignorados: fragmentos/scripting/SVG-MathML/template) |
 | Renderização 100% Rust (`--render`) | ✅ PNG com fontes reais, tokens Proton e `<script>` executado por Boa |
 | Navegação real / sites complexos | ❌ ainda depende de WebView2 |
 | Compositor, GPU, a11y, input/hit-testing | ❌ 0% no motor próprio |

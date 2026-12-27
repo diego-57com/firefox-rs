@@ -59,20 +59,49 @@ enum Child {
     Comment(String),
 }
 
+fn is_void(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area"
+            | "base"
+            | "basefont"
+            | "bgsound"
+            | "br"
+            | "col"
+            | "command"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "keygen"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
 impl El {
     fn serialize(&self, s: &mut String) {
         s.push('<');
         s.push_str(&self.tag);
-        for (k, v) in &self.attrs {
+        let mut attrs: Vec<_> = self.attrs.iter().collect();
+        attrs.sort_by_key(|(k, _)| k.as_str());
+        for (k, v) in attrs {
             s.push(' ');
             s.push_str(k);
             s.push_str("=\"");
-            s.push_str(v);
+            s.push_str(&escape_attr(v));
             s.push('"');
         }
         s.push('>');
+        if is_void(&self.tag) {
+            return;
+        }
         for c in &self.children {
-            c.serialize(s, is_raw_text(&self.tag));
+            c.serialize(s);
         }
         s.push_str("</");
         s.push_str(&self.tag);
@@ -80,24 +109,11 @@ impl El {
     }
 }
 
-fn is_raw_text(tag: &str) -> bool {
-    matches!(
-        tag,
-        "script" | "style" | "title" | "textarea" | "xmp" | "noembed" | "iframe" | "plaintext"
-    )
-}
-
 impl Child {
-    fn serialize(&self, s: &mut String, raw_text: bool) {
+    fn serialize(&self, s: &mut String) {
         match self {
             Child::El(e) => e.serialize(s),
-            Child::Text(t) => {
-                if raw_text {
-                    s.push_str(t);
-                } else {
-                    s.push_str(&escape_text(t));
-                }
-            }
+            Child::Text(t) => s.push_str(&escape_text(t)),
             Child::Comment(c) => {
                 s.push_str("<!--");
                 s.push_str(c);
@@ -111,6 +127,12 @@ fn escape_text(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+fn escape_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
 }
 
 /// Lê uma linha do dump: `| ` + 2 espaços por nível + conteúdo.
@@ -214,13 +236,22 @@ fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El>
     Some(el)
 }
 
-fn dump_to_html(lines: &[String]) -> Option<String> {
+/// Converte o dump `#document` na serialização canónica da árvore `Node`
+/// (`Document` contém os filhos de `<html>`, tal como `gecko::parser::parse`).
+fn dump_to_expected(lines: &[String]) -> Option<String> {
     let mut s = String::new();
     let mut i = 0;
-    // elementos raiz na profundidade 0
     while i < lines.len() {
         let el = parse_element_at(lines, &mut i, 0)?;
-        el.serialize(&mut s);
+        if el.tag == "html" {
+            for child in &el.children {
+                if let Child::El(inner) = child {
+                    inner.serialize(&mut s);
+                }
+            }
+        } else {
+            el.serialize(&mut s);
+        }
     }
     Some(s)
 }
@@ -231,7 +262,7 @@ fn dump_to_html(lines: &[String]) -> Option<String> {
 
 struct Case {
     input: String,
-    expected_html: Option<String>,
+    expected: Option<String>,
 }
 
 fn parse_dat(content: &str) -> Vec<Case> {
@@ -275,11 +306,8 @@ fn parse_dat(content: &str) -> Vec<Case> {
                 break;
             }
         }
-        let expected_html = dump_to_html(&dump_lines);
-        cases.push(Case {
-            input,
-            expected_html,
-        });
+        let expected = dump_to_expected(&dump_lines);
+        cases.push(Case { input, expected });
     }
     cases
 }
@@ -302,6 +330,10 @@ fn html5lib_tree_construction() {
     let mut passed = 0usize;
     let mut skipped = 0usize;
     let mut per_file: Vec<(String, usize, usize)> = Vec::new();
+    let max_fail: usize = std::env::var("CONFORMANCE_MAX_FAIL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
 
     for file in files {
         let content = fs::read_to_string(&file).unwrap();
@@ -309,29 +341,25 @@ fn html5lib_tree_construction() {
         let mut f_total = 0usize;
         let mut f_passed = 0usize;
         for c in cases {
-            let Some(expected_html) = c.expected_html else {
+            let Some(expected) = c.expected else {
                 skipped += 1;
                 continue;
             };
             let actual = parser::parse(&c.input);
             let mut a = String::new();
             actual.serialize(&mut a);
-            let reference = parser::parse(&expected_html);
-            let mut r = String::new();
-            reference.serialize(&mut r);
             total += 1;
             f_total += 1;
-            if a == r {
+            if a == expected {
                 passed += 1;
                 f_passed += 1;
-            } else if f_total - f_passed <= 1 {
+            } else if f_total - f_passed <= max_fail {
                 println!(
-                    "  FAIL {} input={:?} expected={:?}\n    actual={:?}\n    reference={:?}",
+                    "  FAIL {} input={:?}\n    actual={:?}\n    expected={:?}",
                     file.file_name().unwrap().to_string_lossy(),
                     c.input,
-                    expected_html,
                     a,
-                    r
+                    expected
                 );
             }
         }

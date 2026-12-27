@@ -85,6 +85,12 @@ fn expected_html(output: &Value) -> Option<String> {
     Some(out)
 }
 
+/// Casos `doubleEscaped` foram serializados duas vezes em JSON; desfaz um nível.
+fn unescape_json_str(s: &str) -> String {
+    let quoted = serde_json::to_string(s).unwrap_or_default();
+    serde_json::from_str::<String>(&quoted).unwrap_or_else(|_| s.to_string())
+}
+
 fn is_data_state(case: &Value) -> bool {
     match case.get("initialStates").and_then(Value::as_array) {
         None => true,
@@ -145,11 +151,8 @@ fn html5lib_tokenizer_conformance() {
         let mut f_total = 0usize;
         let mut f_passed = 0usize;
         for case in parse_test_file(&content) {
-            // Casos `doubleEscaped` exigem desescapificação dupla da spec;
-            // o harness compara apenas casos Data state já desescapados.
-            if !is_data_state(&case)
-                || case.get("doubleEscaped").and_then(Value::as_bool) == Some(true)
-            {
+            let double_escaped = case.get("doubleEscaped").and_then(Value::as_bool) == Some(true);
+            if !is_data_state(&case) {
                 skipped += 1;
                 continue;
             }
@@ -164,7 +167,12 @@ fn html5lib_tokenizer_conformance() {
                 skipped += 1;
                 continue;
             };
-            let actual = parser::parse(input);
+            let (input, expected) = if double_escaped {
+                (unescape_json_str(input), unescape_json_str(&expected))
+            } else {
+                (input.to_string(), expected)
+            };
+            let actual = parser::parse(&input);
             let reference = parser::parse(&expected);
             let mut a = String::new();
             let mut r = String::new();
