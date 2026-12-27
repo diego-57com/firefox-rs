@@ -194,6 +194,26 @@
   caixas: limitação do `FontBook`, não do parser)
 - 54 testes no workspace, `clippy -D warnings` e `fmt` limpos
 
+## 2026-12-27 — Tree construction HTML5 em arena (WPT `.dat`) ✅
+
+- `gecko/src/tree.rs`: novo tree builder com arena de nós e ponteiros de pai —
+  modos de inserção (`Initial`, `BeforeHtml`, `BeforeHead`, `InHead`,
+  `AfterHead`, `InBody`, `Text`, `InTable`, `InTableBody`, `InRow`, `InCell`,
+  `InSelect`, `AfterBody`), *adoption agency algorithm*, *active formatting
+  elements*, reconstrução de formatadores, scopes, fecho implícito e *foster
+  parenting*
+- `gecko/src/parser.rs`: comentários *bogus* (`<?xml>`, `<!foo>`), fim de raw
+  text apenas com delimitador válido (`</scriptx>` não fecha `<script>`)
+- `gecko/tests/html5lib_tree_construction.rs`: harness dos `.dat` oficiais da
+  WPT (`html/syntax/parsing/resources`, 68 ficheiros descarregados para
+  `%USERPROFILE%\firefox-rs-tools\html5lib-tests\tree-construction`)
+- Conformidade *tree construction*: **7/686 (1,0%) → 419/686 (61,1%)** nos casos
+  elegíveis (1034 ignorados: fragmentos, scripting, SVG/MathML, template);
+  tokenizer mantém **4213/4213 (100%)**
+- `FontBook`: cadeia de fallback (Segoe UI Symbols/Emoji, DejaVu) para glifos
+  sem cobertura na fonte primária
+- 55 testes no workspace, `clippy -D warnings` e `fmt` limpos
+
 ## Próximos passos
 
 - `gecko/js`: `document.createElement`/`appendChild`, `setTimeout`, `console`, Promises

@@ -147,24 +147,8 @@ fn is_raw_text(tag: &str) -> bool {
     )
 }
 
-fn is_head_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "base"
-            | "basefont"
-            | "bgsound"
-            | "link"
-            | "meta"
-            | "noframes"
-            | "script"
-            | "style"
-            | "template"
-            | "title"
-    )
-}
-
 #[derive(Debug)]
-enum Token {
+pub(crate) enum Token {
     Doctype,
     StartTag {
         name: String,
@@ -283,7 +267,18 @@ fn starts_with_at(chars: &[char], pos: usize, needle: &str) -> bool {
     chars.len() >= pos + n.len() && chars[pos..pos + n.len()] == n[..]
 }
 
-fn tokenize(input: &str) -> Vec<Token> {
+/// Fim válido de um elemento raw text: `</tag` seguido de whitespace, `/` ou `>`.
+fn raw_close_at(chars: &[char], pos: usize, tag: &str) -> bool {
+    if !starts_with_at(chars, pos, &format!("</{tag}")) {
+        return false;
+    }
+    match chars.get(pos + 2 + tag.len()) {
+        None => true,
+        Some(c) => c.is_whitespace() || *c == '/' || *c == '>',
+    }
+}
+
+pub(crate) fn tokenize(input: &str) -> Vec<Token> {
     let chars: Vec<char> = input.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -292,13 +287,13 @@ fn tokenize(input: &str) -> Vec<Token> {
     while i < chars.len() {
         // Texto raw: tudo até `</tag` é texto literal.
         if let Some(tag) = &raw_tag {
-            let close = format!("</{}", tag);
-            if starts_with_at(&chars, i, &close) {
+            let tag = tag.clone();
+            if raw_close_at(&chars, i, &tag) {
                 raw_tag = None;
                 continue;
             }
             let mut text = String::new();
-            while i < chars.len() && !starts_with_at(&chars, i, &close) {
+            while i < chars.len() && !raw_close_at(&chars, i, &tag) {
                 text.push(chars[i]);
                 i += 1;
             }
@@ -345,7 +340,15 @@ fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
 
-        if starts_with_at(&chars, i, "<!") || starts_with_at(&chars, i, "<?") {
+        if starts_with_at(&chars, i, "<!")
+            && !starts_with_at(&chars, i, "<!--")
+            && !starts_with_at(&chars, i, "<![CDATA[")
+            && i + 9 <= chars.len()
+            && chars[i + 2..i + 9]
+                .iter()
+                .map(|c| c.to_ascii_lowercase())
+                .eq("doctype".chars())
+        {
             while i < chars.len() && chars[i] != '>' {
                 i += 1;
             }
@@ -353,6 +356,21 @@ fn tokenize(input: &str) -> Vec<Token> {
                 i += 1;
             }
             tokens.push(Token::Doctype);
+            continue;
+        }
+
+        // Comentário bogus WHATWG (`<?...>`, `<!...>` mal formado).
+        if starts_with_at(&chars, i, "<!") || starts_with_at(&chars, i, "<?") {
+            let mut data = String::new();
+            i += 1; // após '<'
+            while i < chars.len() && chars[i] != '>' {
+                data.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            tokens.push(Token::Comment(data));
             continue;
         }
 
@@ -465,159 +483,9 @@ fn tokenize(input: &str) -> Vec<Token> {
     tokens
 }
 
-struct OpenElement {
-    tag: String,
-    attrs: HashMap<String, String>,
-    children: Vec<Node>,
-}
-
-impl OpenElement {
-    fn new(tag: &str) -> Self {
-        Self {
-            tag: tag.to_string(),
-            attrs: HashMap::new(),
-            children: Vec::new(),
-        }
-    }
-}
-
-fn pop_into_parent(open: &mut Vec<OpenElement>) {
-    let finished = open.pop().unwrap();
-    let node = Node::Element {
-        tag: finished.tag,
-        attrs: finished.attrs,
-        children: finished.children,
-    };
-    open.last_mut().unwrap().children.push(node);
-}
-
-fn close_head(open: &mut Vec<OpenElement>) {
-    while open.len() > 1 && open.last().unwrap().tag != "head" {
-        pop_into_parent(open);
-    }
-    if open.last().map(|e| e.tag.as_str()) == Some("head") {
-        pop_into_parent(open);
-    }
-}
-
-fn append_text(open: &mut [OpenElement], text: String) {
-    if text.is_empty() {
-        return;
-    }
-    open.last_mut().unwrap().children.push(Node::Text(text));
-}
-
-/// Faz o parse de um documento HTML e devolve a raiz `Document`.
 pub fn parse(html: &str) -> Node {
     let html = html.strip_prefix('\u{FEFF}').unwrap_or(html);
-    let tokens = tokenize(html);
-    let mut open: Vec<OpenElement> = vec![OpenElement::new("html")];
-    let mut body_opened = false;
-
-    for token in tokens {
-        match token {
-            Token::Doctype => {}
-            Token::Comment(c) => {
-                open.last_mut().unwrap().children.push(Node::Comment(c));
-            }
-            Token::Text(text) => {
-                if open.len() == 1 && text.trim().is_empty() {
-                    continue;
-                }
-                if !body_opened && open.len() == 1 && text.trim().is_empty() {
-                    continue;
-                }
-                if open.last().unwrap().tag == "head" && text.trim().is_empty() {
-                    continue;
-                }
-                append_text(&mut open, text);
-            }
-            Token::StartTag {
-                name,
-                attrs,
-                self_closing,
-            } => {
-                let attrs: HashMap<String, String> = attrs.into_iter().collect();
-
-                if name == "html" {
-                    open[0].attrs.extend(attrs);
-                    continue;
-                }
-
-                if name == "head" {
-                    if !body_opened {
-                        if open.last().unwrap().tag != "head" {
-                            open.push(OpenElement::new("head"));
-                        }
-                        open.last_mut().unwrap().attrs.extend(attrs);
-                    }
-                    continue;
-                }
-
-                if name == "body" {
-                    close_head(&mut open);
-                    if open.len() == 1 {
-                        open.push(OpenElement::new("body"));
-                    }
-                    open.last_mut().unwrap().attrs.extend(attrs);
-                    body_opened = true;
-                    continue;
-                }
-
-                if is_head_tag(&name) && !body_opened {
-                    if open.last().unwrap().tag != "head" {
-                        open.push(OpenElement::new("head"));
-                    }
-                } else {
-                    if open.last().unwrap().tag == "head" {
-                        close_head(&mut open);
-                    }
-                    if !body_opened {
-                        open.push(OpenElement::new("body"));
-                        body_opened = true;
-                    }
-                }
-
-                // Fecho implícito de `<p>` antes de certos blocos.
-                if matches!(
-                    name.as_str(),
-                    "div" | "p" | "section" | "article" | "ul" | "ol" | "h1" | "h2" | "h3"
-                ) && open.last().unwrap().tag == "p"
-                {
-                    pop_into_parent(&mut open);
-                }
-
-                open.push(OpenElement {
-                    tag: name.clone(),
-                    attrs,
-                    children: Vec::new(),
-                });
-                if self_closing || is_void(&name) {
-                    pop_into_parent(&mut open);
-                }
-            }
-            Token::EndTag { name } => {
-                if matches!(name.as_str(), "html" | "body") {
-                    // Não fechamos a raiz implícita durante o parse.
-                    continue;
-                }
-                if name == "head" {
-                    close_head(&mut open);
-                    continue;
-                }
-                if let Some(pos) = open.iter().rposition(|e| e.tag == name) {
-                    while open.len() > pos {
-                        pop_into_parent(&mut open);
-                    }
-                }
-            }
-        }
-    }
-
-    while open.len() > 1 {
-        pop_into_parent(&mut open);
-    }
-    Node::Document(open.pop().unwrap().children)
+    crate::tree::build(tokenize(html))
 }
 
 #[cfg(test)]

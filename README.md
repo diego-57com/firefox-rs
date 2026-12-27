@@ -68,10 +68,13 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   `addEventListener`, `document.title`), execução de `<script>` inline
 - `entities`: tabela oficial WHATWG (2231 entidades), correspondência mais
   longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
+- `tree`: construção de árvore HTML5 em arena (modos de inserção, *adoption
+  agency*, *foster parenting*, *active formatting elements*)
 - `webext`: funções puras do host verificadas por `rust-anything` (404 casos +
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
-- 54 testes no workspace (`cargo test --workspace`)
+- `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
+- 55 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
@@ -83,7 +86,8 @@ firefox-rs/                  # workspace Cargo
 │   ├── src/
 │   │   ├── dom.rs           # DOM indexado + eventos (bubbling)
 │   │   ├── entities.rs      # Tabela WHATWG de entidades nomeadas (2231)
-│   │   ├── parser.rs        # Tokenizer HTML5 + construção de árvore
+│   │   ├── parser.rs        # Tokenizer HTML5 + entidades
+│   │   ├── tree.rs          # Construção de árvore HTML5 (arena, modos, adoption)
 │   │   ├── style.rs         # CSS, selectores, cascata, herança
 │   │   ├── layout.rs        # Box model, fluxo, unidades
 │   │   ├── frame.rs         # Árvore de Frames (nsIFrame) + Reflow

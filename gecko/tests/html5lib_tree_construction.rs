@@ -1,0 +1,360 @@
+//! Conformidade do *tree construction* do Gecko contra os `.dat` da
+//! web-platform-tests (`html/syntax/parsing/resources`).
+//!
+//! Os `.dat` são lidos de `<suite>/tree-construction` (ou `HTML5LIB_TREE`).
+//! Cada teste tem `#data` (input) e `#document` (dump esperado). Casos com
+//! `#document-fragment`, `#script-on`/`#script-off` ou dumps com
+//! construtores não suportados (SVG/MathML, PI, doctype, template,
+//! atributos com designador de namespace) são ignorados.
+//! O dump é convertido em HTML e comparam-se as árvores produzidas por
+//! `gecko::parser::parse` para `input` e para o HTML esperado (mesmo
+//! método do harness de tokenizer).
+//!
+//! Executar:
+//! ```powershell
+//! cargo test -p gecko --test html5lib_tree_construction -- --nocapture
+//! ```
+
+use std::fs;
+use std::path::PathBuf;
+
+use gecko::parser;
+
+fn suite_dir() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("HTML5LIB_TESTS") {
+        let p = PathBuf::from(p);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    let p = PathBuf::from(std::env::var("USERPROFILE").ok()?)
+        .join("firefox-rs-tools")
+        .join("html5lib-tests");
+    p.is_dir().then_some(p)
+}
+
+fn tree_dir() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("HTML5LIB_TREE") {
+        let p = PathBuf::from(p);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    Some(suite_dir()?.join("tree-construction"))
+}
+
+// ---------------------------------------------------------------------------
+// Parsing do dump `#document` (formato indentado) em HTML
+// ---------------------------------------------------------------------------
+
+struct El {
+    tag: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<Child>,
+}
+
+enum Child {
+    El(El),
+    Text(String),
+    Comment(String),
+}
+
+impl El {
+    fn serialize(&self, s: &mut String) {
+        s.push('<');
+        s.push_str(&self.tag);
+        for (k, v) in &self.attrs {
+            s.push(' ');
+            s.push_str(k);
+            s.push_str("=\"");
+            s.push_str(v);
+            s.push('"');
+        }
+        s.push('>');
+        for c in &self.children {
+            c.serialize(s, is_raw_text(&self.tag));
+        }
+        s.push_str("</");
+        s.push_str(&self.tag);
+        s.push('>');
+    }
+}
+
+fn is_raw_text(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script" | "style" | "title" | "textarea" | "xmp" | "noembed" | "iframe" | "plaintext"
+    )
+}
+
+impl Child {
+    fn serialize(&self, s: &mut String, raw_text: bool) {
+        match self {
+            Child::El(e) => e.serialize(s),
+            Child::Text(t) => {
+                if raw_text {
+                    s.push_str(t);
+                } else {
+                    s.push_str(&escape_text(t));
+                }
+            }
+            Child::Comment(c) => {
+                s.push_str("<!--");
+                s.push_str(c);
+                s.push_str("-->");
+            }
+        }
+    }
+}
+
+fn escape_text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Lê uma linha do dump: `| ` + 2 espaços por nível + conteúdo.
+fn parse_dump_line(line: &str) -> Option<(usize, String)> {
+    let rest = line.strip_prefix("| ")?;
+    let stripped = rest.trim_start_matches(' ');
+    let depth = (rest.len() - stripped.len()) / 2;
+    Some((depth, stripped.to_string()))
+}
+
+fn parse_attr_line(content: &str) -> Option<(String, String)> {
+    let eq = content.find('=')?;
+    let name = &content[..eq];
+    let value = &content[eq + 1..];
+    if !value.starts_with('"') || !value.ends_with('"') || value.len() < 2 {
+        return None;
+    }
+    if name.is_empty()
+        || name.contains(':')
+        || name.contains('<')
+        || name.contains('>')
+        || name.contains(' ')
+    {
+        return None;
+    }
+    Some((name.to_string(), value[1..value.len() - 1].to_string()))
+}
+
+fn parse_element_line(content: &str) -> Option<String> {
+    if !content.starts_with('<') || !content.ends_with('>') {
+        return None;
+    }
+    let inner = &content[1..content.len() - 1];
+    if inner.contains(' ') || inner.contains('\t') || inner.is_empty() {
+        return None;
+    }
+    Some(inner.to_string())
+}
+
+fn parse_text_line(content: &str) -> Option<String> {
+    if !content.starts_with('"') || !content.ends_with('"') || content.len() < 2 {
+        return None;
+    }
+    Some(content[1..content.len() - 1].to_string())
+}
+
+fn parse_comment_line(content: &str) -> Option<String> {
+    if !content.starts_with("<!--") || !content.ends_with("-->") {
+        return None;
+    }
+    // O formato do dump é "<!-- " + dados + " -->".
+    if content.len() >= 9 && content.starts_with("<!-- ") && content.ends_with(" -->") {
+        return Some(content[5..content.len() - 4].to_string());
+    }
+    Some(content["<!--".len()..content.len() - "-->".len()].to_string())
+}
+
+/// Parseia um elemento na linha `lines[*i]` (profundidade `depth`) e consome
+/// os filhos/attrs seguintes (mesma profundidade + 1).
+fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El> {
+    if *i >= lines.len() {
+        return None;
+    }
+    let (d, content) = parse_dump_line(&lines[*i])?;
+    if d != depth {
+        return None;
+    }
+    let tag = parse_element_line(&content)?;
+    *i += 1;
+    let mut el = El {
+        tag,
+        attrs: Vec::new(),
+        children: Vec::new(),
+    };
+    // filhos e atributos ficam na profundidade depth+1
+    while *i < lines.len() {
+        let (d2, content2) = parse_dump_line(&lines[*i])?;
+        if d2 <= depth {
+            break;
+        }
+        if d2 != depth + 1 {
+            return None;
+        }
+        let is_element = parse_element_line(&content2).is_some();
+        if is_element {
+            let child = parse_element_at(lines, i, depth + 1)?;
+            el.children.push(Child::El(child));
+            continue;
+        }
+        *i += 1;
+        if let Some(c) = parse_comment_line(&content2) {
+            el.children.push(Child::Comment(c));
+        } else if let Some(t) = parse_text_line(&content2) {
+            el.children.push(Child::Text(t));
+        } else if let Some((k, v)) = parse_attr_line(&content2) {
+            el.attrs.push((k, v));
+        } else {
+            return None;
+        }
+    }
+    Some(el)
+}
+
+fn dump_to_html(lines: &[String]) -> Option<String> {
+    let mut s = String::new();
+    let mut i = 0;
+    // elementos raiz na profundidade 0
+    while i < lines.len() {
+        let el = parse_element_at(lines, &mut i, 0)?;
+        el.serialize(&mut s);
+    }
+    Some(s)
+}
+
+// ---------------------------------------------------------------------------
+// Parsing dos casos `.dat`
+// ---------------------------------------------------------------------------
+
+struct Case {
+    input: String,
+    expected_html: Option<String>,
+}
+
+fn parse_dat(content: &str) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for chunk in content.split("\n\n") {
+        let chunk = chunk.trim_end_matches('\n');
+        if chunk.trim().is_empty() {
+            continue;
+        }
+        let lines: Vec<&str> = chunk.lines().collect();
+        if !lines.iter().any(|l| l.starts_with("#data")) {
+            continue;
+        }
+        if lines.iter().any(|l| l.starts_with("#document-fragment"))
+            || lines.iter().any(|l| l.starts_with("#script-on"))
+            || lines.iter().any(|l| l.starts_with("#script-off"))
+        {
+            continue; // features não suportadas
+        }
+        let data_idx = match lines.iter().position(|l| l.starts_with("#data")) {
+            Some(i) => i,
+            None => continue,
+        };
+        let mut input_lines: Vec<&str> = Vec::new();
+        for l in &lines[data_idx + 1..] {
+            if l.starts_with('#') {
+                break;
+            }
+            input_lines.push(l);
+        }
+        let input = input_lines.join("\n");
+        let doc_idx = match lines.iter().position(|l| l.starts_with("#document")) {
+            Some(i) => i,
+            None => continue,
+        };
+        let mut dump_lines: Vec<String> = Vec::new();
+        for l in &lines[doc_idx + 1..] {
+            if l.starts_with('|') {
+                dump_lines.push(l.to_string());
+            } else {
+                break;
+            }
+        }
+        let expected_html = dump_to_html(&dump_lines);
+        cases.push(Case {
+            input,
+            expected_html,
+        });
+    }
+    cases
+}
+
+#[test]
+fn html5lib_tree_construction() {
+    let Some(dir) = tree_dir() else {
+        eprintln!("[tree-construction] diretório dos .dat não encontrado; a ignorar");
+        return;
+    };
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("dat"))
+        .collect();
+    files.sort();
+
+    let mut total = 0usize;
+    let mut passed = 0usize;
+    let mut skipped = 0usize;
+    let mut per_file: Vec<(String, usize, usize)> = Vec::new();
+
+    for file in files {
+        let content = fs::read_to_string(&file).unwrap();
+        let cases = parse_dat(&content);
+        let mut f_total = 0usize;
+        let mut f_passed = 0usize;
+        for c in cases {
+            let Some(expected_html) = c.expected_html else {
+                skipped += 1;
+                continue;
+            };
+            let actual = parser::parse(&c.input);
+            let mut a = String::new();
+            actual.serialize(&mut a);
+            let reference = parser::parse(&expected_html);
+            let mut r = String::new();
+            reference.serialize(&mut r);
+            total += 1;
+            f_total += 1;
+            if a == r {
+                passed += 1;
+                f_passed += 1;
+            } else if f_total - f_passed <= 1 {
+                println!(
+                    "  FAIL {} input={:?} expected={:?}\n    actual={:?}\n    reference={:?}",
+                    file.file_name().unwrap().to_string_lossy(),
+                    c.input,
+                    expected_html,
+                    a,
+                    r
+                );
+            }
+        }
+        if f_total > 0 {
+            per_file.push((
+                file.file_name().unwrap().to_string_lossy().into_owned(),
+                f_passed,
+                f_total,
+            ));
+        }
+    }
+
+    let pct = if total == 0 {
+        0.0
+    } else {
+        passed as f64 / total as f64 * 100.0
+    };
+    println!(
+        "[tree-construction] html5lib-tests tree construction: {passed}/{total} ({pct:.1}%), {skipped} casos ignorados"
+    );
+    for (name, ok, n) in per_file {
+        println!("  {name}: {ok}/{n}");
+    }
+    // Não falha o build: regista o estado real da migração (não está 100%).
+    assert!(total > 0, "nenhum caso executado");
+}

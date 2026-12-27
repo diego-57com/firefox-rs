@@ -1,0 +1,1643 @@
+//! Construção da árvore HTML5 (WHATWG / html5lib) sobre uma arena de nós.
+//!
+//! A arena com ponteiros de pai permite o *adoption agency algorithm* e o
+//! *foster parenting* exigidos pela spec, mantendo a API pública `Node` do
+//! parser inalterada (`Document` contém os filhos de `<html>`).
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+
+use crate::parser::{Node, Token};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Initial,
+    BeforeHtml,
+    BeforeHead,
+    InHead,
+    AfterHead,
+    InBody,
+    Text,
+    InTable,
+    InTableBody,
+    InRow,
+    InCell,
+    InSelect,
+    AfterBody,
+    AfterAfterBody,
+}
+
+enum Kind {
+    Document,
+    Element {
+        tag: String,
+        attrs: HashMap<String, String>,
+    },
+    Text(String),
+    Comment(String),
+}
+
+struct ANode {
+    kind: Kind,
+    parent: Option<usize>,
+    children: Vec<usize>,
+}
+
+struct Arena {
+    nodes: Vec<ANode>,
+}
+
+impl Arena {
+    fn new() -> Self {
+        Self {
+            nodes: vec![ANode {
+                kind: Kind::Document,
+                parent: None,
+                children: Vec::new(),
+            }],
+        }
+    }
+
+    fn make(&mut self, kind: Kind) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(ANode {
+            kind,
+            parent: None,
+            children: Vec::new(),
+        });
+        id
+    }
+
+    fn attach(&mut self, parent: usize, before: Option<usize>, id: usize) {
+        self.detach(id);
+        self.nodes[id].parent = Some(parent);
+        if let Some(before) = before
+            && let Some(pos) = self.nodes[parent]
+                .children
+                .iter()
+                .position(|&c| c == before)
+        {
+            self.nodes[parent].children.insert(pos, id);
+        } else {
+            self.nodes[parent].children.push(id);
+        }
+    }
+
+    fn detach(&mut self, id: usize) {
+        if let Some(p) = self.nodes[id].parent.take() {
+            self.nodes[p].children.retain(|&c| c != id);
+        }
+    }
+
+    fn tag(&self, id: usize) -> &str {
+        match &self.nodes[id].kind {
+            Kind::Element { tag, .. } => tag,
+            _ => "",
+        }
+    }
+
+    fn is_el(&self, id: usize) -> bool {
+        matches!(self.nodes[id].kind, Kind::Element { .. })
+    }
+
+    fn clone_detached(&mut self, id: usize) -> usize {
+        let (tag, attrs) = match &self.nodes[id].kind {
+            Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+            _ => return id,
+        };
+        self.make(Kind::Element { tag, attrs })
+    }
+
+    fn reparent_children(&mut self, from: usize, to: usize) {
+        let children = std::mem::take(&mut self.nodes[from].children);
+        for &c in &children {
+            self.nodes[c].parent = Some(to);
+        }
+        self.nodes[to].children = children;
+    }
+
+    fn to_node(&self, id: usize) -> Node {
+        match &self.nodes[id].kind {
+            Kind::Document => Node::Document(
+                self.nodes[id]
+                    .children
+                    .iter()
+                    .map(|&c| self.to_node(c))
+                    .collect(),
+            ),
+            Kind::Element { tag, attrs } => Node::Element {
+                tag: tag.clone(),
+                attrs: attrs.clone(),
+                children: self.nodes[id]
+                    .children
+                    .iter()
+                    .map(|&c| self.to_node(c))
+                    .collect(),
+            },
+            Kind::Text(t) => Node::Text(t.clone()),
+            Kind::Comment(c) => Node::Comment(c.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Afe {
+    Element(usize),
+    Marker,
+}
+
+fn is_formatting(tag: &str) -> bool {
+    matches!(
+        tag,
+        "a" | "b"
+            | "big"
+            | "code"
+            | "em"
+            | "font"
+            | "i"
+            | "nobr"
+            | "s"
+            | "small"
+            | "strike"
+            | "strong"
+            | "tt"
+            | "u"
+    )
+}
+
+fn is_special(tag: &str) -> bool {
+    matches!(
+        tag,
+        "address"
+            | "applet"
+            | "area"
+            | "article"
+            | "aside"
+            | "base"
+            | "basefont"
+            | "bgsound"
+            | "blockquote"
+            | "body"
+            | "br"
+            | "button"
+            | "caption"
+            | "center"
+            | "col"
+            | "colgroup"
+            | "command"
+            | "dd"
+            | "details"
+            | "dir"
+            | "div"
+            | "dl"
+            | "dt"
+            | "embed"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "frame"
+            | "frameset"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "head"
+            | "header"
+            | "hgroup"
+            | "hr"
+            | "html"
+            | "iframe"
+            | "image"
+            | "img"
+            | "input"
+            | "isindex"
+            | "li"
+            | "link"
+            | "listing"
+            | "main"
+            | "marquee"
+            | "menu"
+            | "meta"
+            | "nav"
+            | "noembed"
+            | "noframes"
+            | "noscript"
+            | "object"
+            | "ol"
+            | "p"
+            | "param"
+            | "plaintext"
+            | "pre"
+            | "script"
+            | "search"
+            | "section"
+            | "select"
+            | "style"
+            | "summary"
+            | "table"
+            | "tbody"
+            | "td"
+            | "textarea"
+            | "tfoot"
+            | "th"
+            | "thead"
+            | "title"
+            | "tr"
+            | "ul"
+            | "wbr"
+            | "xmp"
+    )
+}
+
+fn is_scope_boundary(tag: &str) -> bool {
+    matches!(
+        tag,
+        "applet" | "caption" | "html" | "marquee" | "object" | "table" | "td" | "th"
+    )
+}
+
+fn is_implied_end(tag: &str) -> bool {
+    matches!(
+        tag,
+        "dd" | "dt" | "li" | "optgroup" | "option" | "p" | "rb" | "rp" | "rt" | "rtc"
+    )
+}
+
+struct Builder {
+    arena: Arena,
+    open: Vec<usize>,
+    afe: Vec<Afe>,
+    mode: Mode,
+    original_mode: Mode,
+    head: Option<usize>,
+    body: Option<usize>,
+    form: Option<usize>,
+    reprocess_depth: usize,
+}
+
+impl Builder {
+    fn new() -> Self {
+        let mut arena = Arena::new();
+        let html = arena.make(Kind::Element {
+            tag: "html".into(),
+            attrs: HashMap::new(),
+        });
+        arena.attach(0, None, html);
+        Self {
+            arena,
+            open: vec![html],
+            afe: Vec::new(),
+            mode: Mode::Initial,
+            original_mode: Mode::InBody,
+            head: None,
+            body: None,
+            form: None,
+            reprocess_depth: 0,
+        }
+    }
+
+    fn current(&self) -> usize {
+        *self.open.last().unwrap()
+    }
+
+    fn current_tag(&self) -> &str {
+        self.arena.tag(self.current())
+    }
+
+    fn appropriate_place(&self) -> (usize, Option<usize>) {
+        let current = self.current();
+        if matches!(self.mode, Mode::InTable | Mode::InTableBody | Mode::InRow)
+            && matches!(
+                self.arena.tag(current),
+                "table" | "tbody" | "tfoot" | "thead" | "tr"
+            )
+            && let Some(pos) = self
+                .open
+                .iter()
+                .rposition(|&n| self.arena.tag(n) == "table")
+        {
+            let table = self.open[pos];
+            if let Some(parent) = self.arena.nodes[table].parent {
+                return (parent, Some(table));
+            }
+            if pos > 0 {
+                return (self.open[pos - 1], None);
+            }
+        }
+        (current, None)
+    }
+
+    fn insert(&mut self, kind: Kind) -> usize {
+        let (parent, before) = self.appropriate_place();
+        let id = self.arena.make(kind);
+        self.arena.attach(parent, before, id);
+        id
+    }
+
+    fn insert_element(&mut self, tag: &str, attrs: HashMap<String, String>) -> usize {
+        let id = self.insert(Kind::Element {
+            tag: tag.to_string(),
+            attrs,
+        });
+        self.open.push(id);
+        id
+    }
+
+    fn insert_void(&mut self, tag: &str, attrs: HashMap<String, String>) {
+        self.insert(Kind::Element {
+            tag: tag.to_string(),
+            attrs,
+        });
+    }
+
+    fn insert_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.insert(Kind::Text(text.to_string()));
+    }
+
+    fn insert_comment(&mut self, data: &str) {
+        let id = self.arena.make(Kind::Comment(data.to_string()));
+        if matches!(self.mode, Mode::Initial | Mode::BeforeHtml) {
+            self.arena.attach(0, None, id);
+        } else {
+            let (parent, before) = self.appropriate_place();
+            self.arena.attach(parent, before, id);
+        }
+    }
+
+    fn pop(&mut self) -> usize {
+        self.open.pop().unwrap()
+    }
+
+    fn pop_until(&mut self, tag: &str) {
+        while self.current_tag() != tag && self.open.len() > 1 {
+            self.pop();
+        }
+        if self.current_tag() == tag && self.open.len() > 1 {
+            self.pop();
+        }
+    }
+
+    fn in_scope(&self, tag: &str) -> bool {
+        for &id in self.open.iter().rev() {
+            let t = self.arena.tag(id);
+            if t == tag {
+                return true;
+            }
+            if is_scope_boundary(t) {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn in_button_scope(&self, tag: &str) -> bool {
+        for &id in self.open.iter().rev() {
+            let t = self.arena.tag(id);
+            if t == tag {
+                return true;
+            }
+            if is_scope_boundary(t) || t == "button" {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn in_list_item_scope(&self, tag: &str) -> bool {
+        for &id in self.open.iter().rev() {
+            let t = self.arena.tag(id);
+            if t == tag {
+                return true;
+            }
+            if is_scope_boundary(t) || t == "ol" || t == "ul" {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn in_table_scope(&self, tag: &str) -> bool {
+        for &id in self.open.iter().rev() {
+            let t = self.arena.tag(id);
+            if t == tag {
+                return true;
+            }
+            if matches!(t, "html" | "table" | "template") {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn generate_implied_end_tags(&mut self, exclude: Option<&str>) {
+        while is_implied_end(self.current_tag()) && Some(self.current_tag()) != exclude {
+            self.pop();
+        }
+    }
+
+    fn clear_afe_to_marker(&mut self) {
+        while let Some(entry) = self.afe.last() {
+            if *entry == Afe::Marker {
+                self.afe.pop();
+                break;
+            }
+            self.afe.pop();
+        }
+    }
+
+    fn reconstruct_afe(&mut self) {
+        if self.afe.is_empty()
+            || self.afe.last() == Some(&Afe::Marker)
+            || self
+                .open
+                .contains(&self.afe.last().unwrap().element().unwrap())
+        {
+            return;
+        }
+        let mut i = self.afe.len() - 1;
+        loop {
+            if i == 0 {
+                break;
+            }
+            let Some(el) = self.afe[i - 1].element() else {
+                break;
+            };
+            if self.open.contains(&el) {
+                break;
+            }
+            i -= 1;
+        }
+        let _ = match &self.arena.nodes[self.afe[i].element().unwrap()].kind {
+            Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+            _ => return,
+        };
+        while i < self.afe.len() {
+            let Some(el) = self.afe[i].element() else {
+                i += 1;
+                continue;
+            };
+            let (tag, attrs) = match &self.arena.nodes[el].kind {
+                Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            self.insert_element(&tag, attrs);
+            i += 1;
+        }
+    }
+
+    fn push_afe(&mut self, id: usize) {
+        self.afe.push(Afe::Element(id));
+    }
+
+    fn last_afe(&self, tag: &str) -> Option<usize> {
+        for &entry in self.afe.iter().rev() {
+            match entry {
+                Afe::Marker => return None,
+                Afe::Element(id) if self.arena.tag(id) == tag => return Some(id),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// WHATWG / html5lib adoption agency algorithm.
+    fn adoption_agency(&mut self, tag: &str) {
+        for _ in 0..8 {
+            let Some(fmt) = self.last_afe(tag) else {
+                self.any_other_end_tag(tag);
+                return;
+            };
+            let Some(fmt_pos) = self.open.iter().position(|&n| n == fmt) else {
+                self.afe.retain(|&e| e != Afe::Element(fmt));
+                return;
+            };
+            if !self.in_scope(tag) {
+                return;
+            }
+            let furthest_block = self.open[fmt_pos..]
+                .iter()
+                .copied()
+                .find(|&id| is_special(self.arena.tag(id)));
+            let Some(furthest_block) = furthest_block else {
+                while self.open.len() > 1 {
+                    let el = self.pop();
+                    if el == fmt {
+                        break;
+                    }
+                }
+                self.afe.retain(|&e| e != Afe::Element(fmt));
+                return;
+            };
+            let common_ancestor = self.open[fmt_pos - 1];
+            let mut bookmark = self
+                .afe
+                .iter()
+                .position(|&e| e == Afe::Element(fmt))
+                .unwrap_or(0);
+            let mut last_node = furthest_block;
+            let mut node = furthest_block;
+            let mut index = self.open.iter().position(|&n| n == node).unwrap();
+            for counter in 1..=3 {
+                if index == 0 {
+                    break;
+                }
+                index -= 1;
+                node = self.open[index];
+                if !self.afe.contains(&Afe::Element(node)) {
+                    self.open.remove(index);
+                    continue;
+                }
+                if node == fmt {
+                    break;
+                }
+                if last_node == furthest_block
+                    && let Some(p) = self.afe.iter().position(|&e| e == Afe::Element(node))
+                {
+                    bookmark = p + 1;
+                }
+                let clone = self.arena.clone_detached(node);
+                if let Some(p) = self.afe.iter().position(|&e| e == Afe::Element(node)) {
+                    self.afe[p] = Afe::Element(clone);
+                }
+                self.open[index] = clone;
+                let _ = counter;
+                self.arena.detach(last_node);
+                self.arena.attach(clone, None, last_node);
+                last_node = clone;
+            }
+
+            self.arena.detach(last_node);
+            if matches!(
+                self.arena.tag(common_ancestor),
+                "table" | "tbody" | "tfoot" | "thead" | "tr"
+            ) {
+                let pos = self
+                    .open
+                    .iter()
+                    .position(|&n| self.arena.tag(n) == "table")
+                    .unwrap_or(0);
+                let table = self.open[pos];
+                if let Some(parent) = self.arena.nodes[table].parent {
+                    self.arena.attach(parent, Some(table), last_node);
+                } else if pos > 0 {
+                    self.arena.attach(self.open[pos - 1], None, last_node);
+                }
+            } else {
+                self.arena.attach(common_ancestor, None, last_node);
+            }
+
+            let fmt_clone = self.arena.clone_detached(fmt);
+            self.arena.reparent_children(furthest_block, fmt_clone);
+            self.arena.attach(furthest_block, None, fmt_clone);
+            self.afe.retain(|&e| e != Afe::Element(fmt));
+            let insert_at = bookmark.min(self.afe.len());
+            self.afe.insert(insert_at, Afe::Element(fmt_clone));
+            if let Some(p) = self.open.iter().position(|&n| n == fmt) {
+                self.open.remove(p);
+            }
+            let fb_pos = self
+                .open
+                .iter()
+                .position(|&n| n == furthest_block)
+                .unwrap_or(0);
+            self.open.insert(fb_pos + 1, fmt_clone);
+        }
+    }
+
+    fn any_other_end_tag(&mut self, name: &str) {
+        for idx in (0..self.open.len()).rev() {
+            let id = self.open[idx];
+            if self.arena.tag(id) == name {
+                self.generate_implied_end_tags(Some(name));
+                while self.open.len() > idx {
+                    self.pop();
+                }
+                return;
+            }
+            if is_special(self.arena.tag(id)) {
+                return;
+            }
+        }
+    }
+
+    fn close_p(&mut self) {
+        self.generate_implied_end_tags(Some("p"));
+        if self.current_tag() != "p" {
+            self.insert_element("p", HashMap::new());
+            self.pop();
+        }
+        self.pop_until("p");
+    }
+
+    fn process_in_head(&mut self, token: Token) {
+        match token {
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "base" | "basefont" | "bgsound" | "link" | "meta" => {
+                    self.insert_void(&name, attrs.into_iter().collect());
+                }
+                "title" | "style" | "noframes" | "script" | "noscript" => {
+                    let attrs = attrs.into_iter().collect();
+                    self.insert_element(&name, attrs);
+                    self.original_mode = self.mode;
+                    self.mode = Mode::Text;
+                }
+                "head" => {}
+                "template" => {
+                    self.insert_element("template", HashMap::new());
+                    self.afe.push(Afe::Marker);
+                }
+                _ => {
+                    self.pop_until("head");
+                    self.mode = Mode::AfterHead;
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                }
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "head" => {
+                    if let Some(h) = self.head
+                        && let Some(p) = self.open.iter().position(|&n| n == h)
+                    {
+                        self.open.truncate(p);
+                    }
+                    self.mode = Mode::AfterHead;
+                }
+                "body" | "html" | "br" => {
+                    self.pop_until("head");
+                    self.mode = Mode::AfterHead;
+                    self.reprocess(Token::EndTag { name });
+                }
+                "template" => {}
+                _ => {}
+            },
+            Token::Text(t) => {
+                self.pop_until("head");
+                self.mode = Mode::AfterHead;
+                self.reprocess(Token::Text(t));
+            }
+        }
+    }
+
+    fn process_after_head(&mut self, token: Token) {
+        match token {
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "body" => {
+                    let id = self.insert_element("body", attrs.into_iter().collect());
+                    self.body = Some(id);
+                    self.mode = Mode::InBody;
+                }
+                "frameset" => {
+                    self.insert_element("frameset", attrs.into_iter().collect());
+                    self.mode = Mode::InBody;
+                }
+                "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script"
+                | "style" | "template" | "title" => {
+                    if let Some(head) = self.head {
+                        self.open.push(head);
+                    }
+                    self.process_in_head(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                    if let Some(head) = self.head {
+                        self.open.retain(|&n| n != head);
+                    }
+                }
+                "head" => {}
+                _ => {
+                    let id = self.insert_element("body", HashMap::new());
+                    self.body = Some(id);
+                    self.mode = Mode::InBody;
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                }
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "template" => self.process_in_head(Token::EndTag { name }),
+                "body" | "html" | "br" => {
+                    let id = self.insert_element("body", HashMap::new());
+                    self.body = Some(id);
+                    self.mode = Mode::InBody;
+                    self.reprocess(Token::EndTag { name });
+                }
+                _ => {}
+            },
+            Token::Text(t) => {
+                let id = self.insert_element("body", HashMap::new());
+                self.body = Some(id);
+                self.mode = Mode::InBody;
+                self.reprocess(Token::Text(t));
+            }
+        }
+    }
+
+    fn process_in_table(&mut self, token: Token) {
+        match token {
+            Token::Text(t) if !t.chars().all(|c| c.is_whitespace()) => {
+                let (parent, before) = self.appropriate_place();
+                let id = self.arena.make(Kind::Text(t));
+                self.arena.attach(parent, before, id);
+            }
+            Token::Text(t) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "caption" => {
+                    self.pop_until("table");
+                    self.afe.push(Afe::Marker);
+                    self.insert_element("caption", attrs.into_iter().collect());
+                }
+                "colgroup" => {
+                    self.pop_until("table");
+                    self.insert_element("colgroup", attrs.into_iter().collect());
+                }
+                "col" => {
+                    self.insert_element("colgroup", HashMap::new());
+                    self.insert_void("col", attrs.into_iter().collect());
+                }
+                "tbody" | "tfoot" | "thead" => {
+                    self.pop_until("table");
+                    self.insert_element(&name, attrs.into_iter().collect());
+                    self.mode = Mode::InTableBody;
+                }
+                "td" | "th" | "tr" => {
+                    self.insert_element("tbody", HashMap::new());
+                    self.mode = Mode::InTableBody;
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                }
+                "table" => {
+                    if self.in_table_scope("table") {
+                        self.pop_until("table");
+                        self.reset_insertion_mode();
+                        self.reprocess(Token::StartTag {
+                            name,
+                            attrs,
+                            self_closing: false,
+                        });
+                    }
+                }
+                "style" | "script" | "template" => self.process_in_head(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "input" => {
+                    let map: HashMap<String, String> = attrs.into_iter().collect();
+                    let hidden = map
+                        .get("type")
+                        .is_some_and(|v| v.eq_ignore_ascii_case("hidden"));
+                    self.insert_void("input", map);
+                    if !hidden {}
+                }
+                "form" => {
+                    let id = self.insert(Kind::Element {
+                        tag: "form".into(),
+                        attrs: attrs.into_iter().collect(),
+                    });
+                    self.form = Some(id);
+                }
+                _ => {
+                    self.process_in_body(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                }
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "table" => {
+                    if self.in_table_scope("table") {
+                        self.pop_until("table");
+                        self.reset_insertion_mode();
+                    }
+                }
+                "body" | "caption" | "col" | "colgroup" | "html" | "tbody" | "td" | "tfoot"
+                | "th" | "thead" | "tr" => {}
+                _ => {
+                    self.process_in_body(Token::EndTag { name });
+                }
+            },
+        }
+    }
+
+    fn clear_back_to_table_context(&mut self, tag: &str) {
+        while !matches!(
+            self.current_tag(),
+            "table" | "template" | "html" | "tbody" | "tfoot" | "thead" | "tr"
+        ) {
+            self.pop();
+        }
+        let _ = tag;
+    }
+
+    fn process_in_table_body(&mut self, token: Token) {
+        match token {
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "tr" => {
+                    self.clear_back_to_table_context("tbody");
+                    self.insert_element("tr", attrs.into_iter().collect());
+                    self.mode = Mode::InRow;
+                }
+                "th" | "td" => {
+                    self.clear_back_to_table_context("tbody");
+                    self.insert_element("tr", HashMap::new());
+                    self.mode = Mode::InRow;
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                }
+                _ => self.process_in_table(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "tbody" | "tfoot" | "thead" => {
+                    if self.in_table_scope(&name) {
+                        self.clear_back_to_table_context(&name);
+                        self.pop();
+                        self.mode = Mode::InTable;
+                    }
+                }
+                "table" => {
+                    if self.in_table_scope("tbody")
+                        || self.in_table_scope("thead")
+                        || self.in_table_scope("tfoot")
+                    {
+                        self.clear_back_to_table_context("table");
+                        self.pop();
+                        self.mode = Mode::InTable;
+                        self.reprocess(Token::EndTag { name });
+                    }
+                }
+                "body" | "caption" | "col" | "colgroup" | "html" | "td" | "th" | "tr" => {}
+                _ => self.process_in_table(Token::EndTag { name }),
+            },
+            other => self.process_in_table(other),
+        }
+    }
+
+    fn process_in_row(&mut self, token: Token) {
+        match token {
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "th" | "td" => {
+                    self.clear_back_to_table_context("tr");
+                    self.insert_element(&name, attrs.into_iter().collect());
+                    self.afe.push(Afe::Marker);
+                    self.mode = Mode::InCell;
+                }
+                "caption" | "col" | "colgroup" | "tbody" | "tfoot" | "thead" | "tr" => {
+                    if self.in_table_scope("tr") {
+                        self.clear_back_to_table_context("tr");
+                        self.pop();
+                        self.mode = Mode::InTableBody;
+                        self.reprocess(Token::StartTag {
+                            name,
+                            attrs,
+                            self_closing: false,
+                        });
+                    }
+                }
+                _ => self.process_in_table(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "tr" => {
+                    if self.in_table_scope("tr") {
+                        self.clear_back_to_table_context("tr");
+                        self.pop();
+                        self.mode = Mode::InTableBody;
+                    }
+                }
+                "table" => {
+                    if self.in_table_scope("tr") {
+                        self.clear_back_to_table_context("tr");
+                        self.pop();
+                        self.mode = Mode::InTableBody;
+                        self.reprocess(Token::EndTag { name });
+                    }
+                }
+                "tbody" | "tfoot" | "thead" => {
+                    if self.in_table_scope(&name) && self.in_table_scope("tr") {
+                        self.clear_back_to_table_context("tr");
+                        self.pop();
+                        self.mode = Mode::InTableBody;
+                        self.reprocess(Token::EndTag { name });
+                    }
+                }
+                "body" | "caption" | "col" | "colgroup" | "html" | "td" | "th" => {}
+                _ => self.process_in_table(Token::EndTag { name }),
+            },
+            other => self.process_in_table(other),
+        }
+    }
+
+    fn close_cell(&mut self) {
+        self.generate_implied_end_tags(None);
+        while self.open.len() > 1 && !matches!(self.current_tag(), "td" | "th") {
+            self.pop();
+        }
+        if self.open.len() > 1 {
+            self.pop();
+        }
+        self.clear_afe_to_marker();
+        self.mode = Mode::InRow;
+    }
+
+    fn process_in_cell(&mut self, token: Token) {
+        match token {
+            Token::EndTag { name } if matches!(name.as_str(), "td" | "th") => {
+                if self.in_table_scope(&name) {
+                    self.generate_implied_end_tags(None);
+                    self.pop_until(&name);
+                    self.clear_afe_to_marker();
+                    self.mode = Mode::InRow;
+                }
+            }
+            Token::StartTag { name, .. }
+                if matches!(
+                    name.as_str(),
+                    "caption"
+                        | "col"
+                        | "colgroup"
+                        | "tbody"
+                        | "td"
+                        | "tfoot"
+                        | "th"
+                        | "thead"
+                        | "tr"
+                ) && (self.in_table_scope("td") || self.in_table_scope("th")) =>
+            {
+                self.close_cell();
+                self.reprocess(Token::StartTag {
+                    name,
+                    attrs: Vec::new(),
+                    self_closing: false,
+                });
+            }
+            Token::EndTag { name }
+                if matches!(
+                    name.as_str(),
+                    "body" | "caption" | "col" | "colgroup" | "html"
+                ) => {}
+            Token::EndTag { name }
+                if matches!(name.as_str(), "table" | "tbody" | "tfoot" | "thead" | "tr")
+                    && self.in_table_scope(&name) =>
+            {
+                self.close_cell();
+                self.reprocess(Token::EndTag { name });
+            }
+            other => self.process_in_body(other),
+        }
+    }
+
+    fn reset_insertion_mode(&mut self) {
+        for &id in self.open.iter().rev() {
+            let tag = self.arena.tag(id);
+            match tag {
+                "select" => {
+                    self.mode = Mode::InSelect;
+                    return;
+                }
+                "td" | "th" => {
+                    self.mode = Mode::InCell;
+                    return;
+                }
+                "tr" => {
+                    self.mode = Mode::InRow;
+                    return;
+                }
+                "tbody" | "thead" | "tfoot" => {
+                    self.mode = Mode::InTableBody;
+                    return;
+                }
+                "caption" => {
+                    self.mode = Mode::InTable;
+                    return;
+                }
+                "colgroup" => {
+                    self.mode = Mode::InTable;
+                    return;
+                }
+                "table" => {
+                    self.mode = Mode::InTable;
+                    return;
+                }
+                "body" => {
+                    self.mode = Mode::InBody;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.mode = Mode::InBody;
+    }
+
+    fn reprocess(&mut self, token: Token) {
+        self.reprocess_depth += 1;
+        assert!(
+            self.reprocess_depth < 64,
+            "reprocess loop em {:?}, mode {:?}",
+            token,
+            self.mode
+        );
+        self.step(token);
+        self.reprocess_depth -= 1;
+    }
+
+    fn process_in_body(&mut self, token: Token) {
+        match token {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => {
+                let attrs: HashMap<String, String> = attrs.into_iter().collect();
+                match name.as_str() {
+                    "html" => {
+                        for (k, v) in attrs {
+                            if let Kind::Element {
+                                attrs: ref mut a, ..
+                            } = self.arena.nodes[self.open[0]].kind
+                            {
+                                a.entry(k).or_insert(v);
+                            }
+                        }
+                    }
+                    "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script"
+                    | "style" | "template" | "title" => {
+                        self.process_in_head(Token::StartTag {
+                            name,
+                            attrs: attrs.into_iter().collect(),
+                            self_closing,
+                        });
+                    }
+                    "body" => {
+                        if let Some(b) = self.body
+                            && let Kind::Element {
+                                attrs: ref mut a, ..
+                            } = self.arena.nodes[b].kind
+                        {
+                            for (k, v) in attrs {
+                                a.entry(k).or_insert(v);
+                            }
+                        }
+                    }
+                    "address" | "article" | "aside" | "blockquote" | "center" | "details"
+                    | "dialog" | "dir" | "div" | "dl" | "fieldset" | "figcaption" | "figure"
+                    | "footer" | "header" | "hgroup" | "main" | "menu" | "nav" | "ol" | "p"
+                    | "search" | "section" | "summary" | "ul" => {
+                        if self.in_button_scope("button") {
+                            self.generate_implied_end_tags(None);
+                            self.pop_until("button");
+                        }
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_element(&name, attrs);
+                    }
+                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        if matches!(self.current_tag(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+                            self.pop();
+                        }
+                        self.insert_element(&name, attrs);
+                    }
+                    "pre" | "listing" => {
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_element(&name, attrs);
+                    }
+                    "form" => {
+                        let p_in_scope = self.in_button_scope("p");
+                        if self.form.is_some() {
+                        } else {
+                            if p_in_scope {
+                                self.close_p();
+                            }
+                            let id = self.insert_element("form", attrs);
+                            self.form = Some(id);
+                        }
+                    }
+                    "li" => {
+                        for i in (0..self.open.len()).rev() {
+                            let id = self.open[i];
+                            let t = self.arena.tag(id).to_string();
+                            if t == "li" {
+                                self.generate_implied_end_tags(Some("li"));
+                                self.open.truncate(i);
+                                break;
+                            }
+                            if is_special(&t) && !matches!(t.as_str(), "address" | "div" | "p") {
+                                break;
+                            }
+                        }
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_element("li", attrs);
+                    }
+                    "dd" | "dt" => {
+                        for i in (0..self.open.len()).rev() {
+                            let id = self.open[i];
+                            let t = self.arena.tag(id).to_string();
+                            if t == "dd" || t == "dt" {
+                                self.generate_implied_end_tags(Some(&t));
+                                self.open.truncate(i);
+                                break;
+                            }
+                            if is_special(&t) && !matches!(t.as_str(), "address" | "div" | "p") {
+                                break;
+                            }
+                        }
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_element(&name, attrs);
+                    }
+                    "plaintext" => {
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_element("plaintext", attrs);
+                        self.mode = Mode::Text;
+                    }
+                    "button" => {
+                        if self.in_scope("button") {
+                            self.generate_implied_end_tags(None);
+                            self.pop_until("button");
+                        }
+                        self.reconstruct_afe();
+                        self.insert_element("button", attrs);
+                    }
+                    "a" => {
+                        if let Some(old) = self.last_afe("a") {
+                            self.adoption_agency("a");
+                            self.afe.retain(|&e| e != Afe::Element(old));
+                            self.open.retain(|&n| n != old);
+                        }
+                        self.reconstruct_afe();
+                        let id = self.insert_element("a", attrs);
+                        self.push_afe(id);
+                    }
+                    t if is_formatting(t) => {
+                        self.reconstruct_afe();
+                        let id = self.insert_element(&name, attrs);
+                        self.push_afe(id);
+                    }
+                    "nobr" => {
+                        self.reconstruct_afe();
+                        if self.in_scope("nobr") {
+                            self.adoption_agency("nobr");
+                            self.reconstruct_afe();
+                        }
+                        let id = self.insert_element("nobr", attrs);
+                        self.push_afe(id);
+                    }
+                    "applet" | "marquee" | "object" => {
+                        self.reconstruct_afe();
+                        self.insert_element(&name, attrs);
+                        self.afe.push(Afe::Marker);
+                    }
+                    "table" => {
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_element("table", attrs);
+                        self.mode = Mode::InTable;
+                    }
+                    "area" | "br" | "embed" | "img" | "keygen" | "wbr" => {
+                        self.reconstruct_afe();
+                        self.insert_void(&name, attrs);
+                    }
+                    "input" => {
+                        self.reconstruct_afe();
+                        self.insert_void("input", attrs);
+                    }
+                    "param" | "source" | "track" => self.insert_void(&name, attrs),
+                    "hr" => {
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.insert_void("hr", attrs);
+                    }
+                    "image" => {
+                        self.reconstruct_afe();
+                        self.insert_void("img", attrs);
+                    }
+                    "textarea" => {
+                        self.insert_element("textarea", attrs);
+                        self.original_mode = self.mode;
+                        self.mode = Mode::Text;
+                    }
+                    "xmp" => {
+                        if self.in_button_scope("p") {
+                            self.close_p();
+                        }
+                        self.reconstruct_afe();
+                        self.insert_element("xmp", attrs);
+                        self.original_mode = self.mode;
+                        self.mode = Mode::Text;
+                    }
+                    "iframe" => {
+                        self.insert_element("iframe", attrs);
+                        self.original_mode = self.mode;
+                        self.mode = Mode::Text;
+                    }
+                    "noembed" => {
+                        self.insert_element("noembed", attrs);
+                        self.original_mode = self.mode;
+                        self.mode = Mode::Text;
+                    }
+                    "select" => {
+                        self.reconstruct_afe();
+                        self.insert_element("select", attrs);
+                        self.mode = Mode::InSelect;
+                    }
+                    "optgroup" | "option" => {
+                        if self.current_tag() == "option" {
+                            self.pop();
+                        }
+                        self.reconstruct_afe();
+                        self.insert_element(&name, attrs);
+                    }
+                    "rp" | "rt" => {
+                        if self.in_scope("ruby") {
+                            self.generate_implied_end_tags(None);
+                        }
+                        self.insert_element(&name, attrs);
+                    }
+                    "caption" | "col" | "colgroup" | "frame" | "head" | "tbody" | "td"
+                    | "tfoot" | "th" | "thead" | "tr" => {}
+                    _ => {
+                        self.reconstruct_afe();
+                        self.insert_element(&name, attrs);
+                    }
+                }
+            }
+            Token::EndTag { name } => match name.as_str() {
+                "template" => self.process_in_head(Token::EndTag { name }),
+                "body" => {
+                    if self.in_scope("body") {
+                        self.mode = Mode::AfterBody;
+                    }
+                }
+                "html" => {
+                    if self.in_scope("body") {
+                        self.mode = Mode::AfterBody;
+                        self.reprocess(Token::EndTag { name });
+                    }
+                }
+                "address" | "article" | "aside" | "blockquote" | "button" | "center"
+                | "details" | "dialog" | "dir" | "div" | "dl" | "fieldset" | "figcaption"
+                | "figure" | "footer" | "header" | "hgroup" | "listing" | "main" | "menu"
+                | "nav" | "ol" | "pre" | "search" | "section" | "summary" | "ul" => {
+                    if self.in_scope(&name) {
+                        self.generate_implied_end_tags(None);
+                        self.pop_until(&name);
+                    }
+                }
+                "form" => {
+                    let node = self.form.take();
+                    if self.in_scope("form") && node.is_some() {
+                        self.generate_implied_end_tags(None);
+                        if let Some(id) = node {
+                            self.open.retain(|&n| n != id);
+                        }
+                    }
+                }
+                "p" => {
+                    if !self.in_button_scope("p") {
+                        self.insert_element("p", HashMap::new());
+                    }
+                    self.close_p();
+                }
+                "li" => {
+                    if self.in_list_item_scope("li") {
+                        self.generate_implied_end_tags(Some("li"));
+                        self.pop_until("li");
+                    }
+                }
+                "dd" | "dt" => {
+                    if self.in_scope(&name) {
+                        self.generate_implied_end_tags(Some(&name));
+                        self.pop_until(&name);
+                    }
+                }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    if (0..self.open.len()).rev().any(|i| {
+                        matches!(
+                            self.arena.tag(self.open[i]),
+                            "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                        )
+                    }) {
+                        self.generate_implied_end_tags(None);
+                        while self.open.len() > 1
+                            && !matches!(
+                                self.current_tag(),
+                                "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                            )
+                        {
+                            self.pop();
+                        }
+                        self.pop();
+                    }
+                }
+                t if is_formatting(t) => self.adoption_agency(&name),
+                "applet" | "marquee" | "object" => {
+                    if self.in_scope(&name) {
+                        self.generate_implied_end_tags(None);
+                        self.pop_until(&name);
+                        self.clear_afe_to_marker();
+                    }
+                }
+                "br" => {
+                    self.reconstruct_afe();
+                    self.insert_void("br", HashMap::new());
+                }
+                "head" => {}
+                _ => self.any_other_end_tag(&name),
+            },
+            Token::Text(text) => {
+                if self.current_tag() == "plaintext" {
+                    self.insert_text(&text);
+                } else {
+                    self.reconstruct_afe();
+                    self.insert_text(&text);
+                }
+            }
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+        }
+    }
+
+    fn process_in_select(&mut self, token: Token) {
+        match token {
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "option" => {
+                    if self.current_tag() == "option" {
+                        self.pop();
+                    }
+                    self.insert_element("option", attrs.into_iter().collect());
+                }
+                "optgroup" => {
+                    if self.current_tag() == "option" {
+                        self.pop();
+                    }
+                    if self.current_tag() == "optgroup" {
+                        self.pop();
+                    }
+                    self.insert_element("optgroup", attrs.into_iter().collect());
+                }
+                "select" if self.in_select_scope("select") => {
+                    self.pop_until("select");
+                    self.reset_insertion_mode();
+                }
+                "input" | "keygen" | "textarea" if self.in_select_scope("select") => {
+                    self.pop_until("select");
+                    self.reset_insertion_mode();
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
+                }
+                _ => {}
+            },
+            Token::EndTag { name } => match name.as_str() {
+                "optgroup" => {
+                    if self.current_tag() == "option"
+                        && self.open.len() >= 2
+                        && self.arena.tag(self.open[self.open.len() - 2]) == "optgroup"
+                    {
+                        self.pop();
+                    }
+                    if self.current_tag() == "optgroup" {
+                        self.pop();
+                    }
+                }
+                "option" => {
+                    if self.current_tag() == "option" {
+                        self.pop();
+                    }
+                }
+                "select" if self.in_select_scope("select") => {
+                    self.pop_until("select");
+                    self.reset_insertion_mode();
+                }
+                _ => {}
+            },
+            Token::Text(t) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype => {}
+        }
+    }
+
+    fn in_select_scope(&self, tag: &str) -> bool {
+        for &id in self.open.iter().rev() {
+            let t = self.arena.tag(id);
+            if t == tag {
+                return true;
+            }
+            if !matches!(t, "option" | "optgroup") {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn step(&mut self, token: Token) {
+        match self.mode {
+            Mode::Initial => match token {
+                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
+                Token::Comment(c) => self.insert_comment(&c),
+                Token::Doctype => {}
+                other => {
+                    self.mode = Mode::BeforeHtml;
+                    self.reprocess(other);
+                }
+            },
+            Mode::BeforeHtml => match token {
+                Token::Doctype => {}
+                Token::Comment(c) => self.insert_comment(&c),
+                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
+                Token::StartTag { name, attrs, .. } if name == "html" => {
+                    if let Kind::Element {
+                        attrs: ref mut a, ..
+                    } = self.arena.nodes[self.open[0]].kind
+                    {
+                        a.extend(attrs);
+                    }
+                    self.mode = Mode::BeforeHead;
+                }
+                other => {
+                    self.mode = Mode::BeforeHead;
+                    self.reprocess(other);
+                }
+            },
+            Mode::BeforeHead => match token {
+                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
+                Token::Comment(c) => self.insert_comment(&c),
+                Token::Doctype => {}
+                Token::StartTag { name, attrs, .. } if name == "html" => {
+                    let html = self.open[0];
+                    if let Kind::Element {
+                        attrs: ref mut a, ..
+                    } = self.arena.nodes[html].kind
+                    {
+                        a.extend(attrs);
+                    }
+                }
+                Token::StartTag { name, attrs, .. } if name == "head" => {
+                    let id = self.insert_element("head", attrs.into_iter().collect());
+                    self.head = Some(id);
+                    self.mode = Mode::InHead;
+                }
+                Token::EndTag { ref name }
+                    if matches!(name.as_str(), "head" | "body" | "html" | "br") =>
+                {
+                    let id = self.insert_element("head", HashMap::new());
+                    self.head = Some(id);
+                    self.mode = Mode::InHead;
+                    self.reprocess(token);
+                }
+                other => {
+                    let id = self.insert_element("head", HashMap::new());
+                    self.head = Some(id);
+                    self.mode = Mode::InHead;
+                    self.reprocess(other);
+                }
+            },
+            Mode::InHead => self.process_in_head(token),
+            Mode::AfterHead => self.process_after_head(token),
+            Mode::InBody => self.process_in_body(token),
+            Mode::Text => match token {
+                Token::Text(t) => self.insert_text(&t),
+                Token::EndTag { .. } | Token::StartTag { .. } => {
+                    self.pop();
+                    self.mode = self.original_mode;
+                }
+                Token::Comment(c) => self.insert_comment(&c),
+                Token::Doctype => {}
+            },
+            Mode::InTable => self.process_in_table(token),
+            Mode::InTableBody => self.process_in_table_body(token),
+            Mode::InRow => self.process_in_row(token),
+            Mode::InCell => self.process_in_cell(token),
+            Mode::InSelect => self.process_in_select(token),
+            Mode::AfterBody | Mode::AfterAfterBody => match token {
+                Token::Comment(c) => {
+                    let root = self.open[0];
+                    let id = self.arena.make(Kind::Comment(c));
+                    self.arena.attach(root, None, id);
+                }
+                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {
+                    self.process_in_body(Token::Text(t));
+                }
+                Token::StartTag { ref name, .. } if name == "html" => {
+                    self.process_in_body(token);
+                }
+                Token::EndTag { ref name } if name == "html" => {
+                    self.mode = Mode::AfterAfterBody;
+                }
+                other => {
+                    self.mode = Mode::InBody;
+                    self.reprocess(other);
+                }
+            },
+        }
+    }
+}
+
+impl Afe {
+    fn element(&self) -> Option<usize> {
+        match self {
+            Afe::Element(id) => Some(*id),
+            Afe::Marker => None,
+        }
+    }
+}
+
+/// Constrói a árvore `Node` a partir da lista de tokens.
+pub(crate) fn build(tokens: Vec<Token>) -> Node {
+    let mut b = Builder::new();
+    for token in tokens {
+        b.step(token);
+    }
+    // EOF: em modo Text, fecha o elemento raw e regressa ao modo anterior.
+    if b.mode == Mode::Text {
+        if b.open.len() > 1 {
+            b.pop();
+        }
+        b.mode = b.original_mode;
+    }
+    // EOF: o body é implícito mesmo quando não há conteúdo após <head>.
+    if b.body.is_none() {
+        let id = b.insert_element("body", HashMap::new());
+        b.body = Some(id);
+    }
+    while b.open.len() > 1 {
+        b.pop();
+    }
+    // Document contém os filhos de <html> (compatibilidade com a API atual).
+    let html = b.open[0];
+    let children = b.arena.nodes[html]
+        .children
+        .iter()
+        .filter(|&&c| b.arena.is_el(c))
+        .map(|&c| b.arena.to_node(c))
+        .collect();
+    Node::Document(children)
+}
