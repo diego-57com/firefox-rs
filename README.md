@@ -10,7 +10,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
 | WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
-| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 686/686 elegíveis) | ~30% |
+| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1278/1278 elegíveis) | ~30% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
@@ -74,13 +74,14 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
 - `tree`: construção de árvore HTML5 em arena (modos de inserção, *adoption
   agency*, *foster parenting*, *active formatting elements*, quirks mode,
-  frameset-ok, ruby, select/`<selectedcontent>`) — **686/686 (100%)** nos casos
-  elegíveis dos testes `.dat` da WPT
+  frameset-ok, ruby, select/`<selectedcontent>`) — **1278/1278 (100%)** nos casos
+  elegíveis dos testes `.dat` da WPT (DOCTYPE com quirks/limited-quirks,
+  comentários e PI ao nível do documento)
 - `webext`: funções puras do host verificadas por `rust-anything` (404 casos +
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
 - `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
-- 60 testes no workspace (`cargo test --workspace`)
+- 61 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura

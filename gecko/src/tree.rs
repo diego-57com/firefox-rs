@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use crate::parser::{Node, Token};
+use crate::parser::{DoctypeMode, Node, Token, is_ascii_whitespace};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -304,6 +304,8 @@ struct Builder {
     foster: bool,
     quirks: bool,
     frameset_ok: bool,
+    /// Ignorar um único LF imediatamente após `<pre>`, `<listing>` ou `<textarea>`.
+    ignore_lf: bool,
 }
 
 impl Builder {
@@ -327,6 +329,7 @@ impl Builder {
             foster: false,
             quirks: true,
             frameset_ok: true,
+            ignore_lf: false,
         }
     }
 
@@ -653,10 +656,11 @@ impl Builder {
                 self.arena.tag(common_ancestor),
                 "table" | "tbody" | "tfoot" | "thead" | "tr"
             ) {
+                // Último `<table>` na pilha (a tabela interior, se existir).
                 let pos = self
                     .open
                     .iter()
-                    .position(|&n| self.arena.tag(n) == "table")
+                    .rposition(|&n| self.arena.tag(n) == "table")
                     .unwrap_or(0);
                 let table = self.open[pos];
                 if let Some(parent) = self.arena.nodes[table].parent {
@@ -716,7 +720,7 @@ impl Builder {
                 if t.is_empty() {
                     return;
                 }
-                let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                let split = t.find(|c: char| !is_ascii_whitespace(c)).unwrap_or(t.len());
                 let (prefix, rest) = t.split_at(split);
                 if !prefix.is_empty() {
                     self.insert_text(prefix);
@@ -788,7 +792,7 @@ impl Builder {
                 if t.is_empty() {
                     return;
                 }
-                let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                let split = t.find(|c: char| !is_ascii_whitespace(c)).unwrap_or(t.len());
                 let (prefix, rest) = t.split_at(split);
                 if !prefix.is_empty() {
                     // Espaço em "after head" entra no <html>, não no <head>.
@@ -863,7 +867,7 @@ impl Builder {
 
     fn process_in_table(&mut self, token: Token) {
         match token {
-            Token::Text(t) if !t.chars().all(|c| c.is_whitespace()) => {
+            Token::Text(t) if !t.chars().all(is_ascii_whitespace) => {
                 // Texto não vazio numa tabela é foster-parented pelas regras de
                 // "in body" (o que reconstrói a lista de formatação ativa).
                 self.foster = true;
@@ -1076,7 +1080,7 @@ impl Builder {
             Token::Text(t) => {
                 // O prefixo de espaços fica no <colgroup>; o resto fecha-o e
                 // é reprocessado em "in table".
-                let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                let split = t.find(|c: char| !is_ascii_whitespace(c)).unwrap_or(t.len());
                 let (prefix, rest) = t.split_at(split);
                 if !prefix.is_empty() {
                     self.insert_text(prefix);
@@ -1397,6 +1401,7 @@ impl Builder {
                             self.close_p();
                         }
                         self.insert_element(&name, attrs);
+                        self.ignore_lf = true;
                         self.frameset_ok = false;
                     }
                     "form" => {
@@ -1453,7 +1458,8 @@ impl Builder {
                             self.close_p();
                         }
                         self.insert_element("plaintext", attrs);
-                        self.mode = Mode::Text;
+                        // O modo de inserção mantém-se (o tokenizer passa a
+                        // emitir tudo o que resta como texto).
                     }
                     "button" => {
                         if self.in_scope("button") {
@@ -1553,6 +1559,7 @@ impl Builder {
                     }
                     "textarea" => {
                         self.insert_element("textarea", attrs);
+                        self.ignore_lf = true;
                         self.frameset_ok = false;
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
@@ -1717,15 +1724,11 @@ impl Builder {
                 if text.is_empty() {
                     return;
                 }
-                if text.chars().any(|c| !c.is_whitespace()) {
+                if text.chars().any(|c| !is_ascii_whitespace(c)) {
                     self.frameset_ok = false;
                 }
-                if self.current_tag() == "plaintext" {
-                    self.insert_text(&text);
-                } else {
-                    self.reconstruct_afe();
-                    self.insert_text(&text);
-                }
+                self.reconstruct_afe();
+                self.insert_text(&text);
             }
             Token::Comment(c) => self.insert_comment(&c),
             Token::Doctype(_) => {}
@@ -1734,7 +1737,13 @@ impl Builder {
 
     fn process_in_frameset(&mut self, token: Token) {
         match token {
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Text(t) => {
+                // Só os caracteres de espaço ASCII são inseridos.
+                let ws: String = t.chars().filter(|&c| is_ascii_whitespace(c)).collect();
+                if !ws.is_empty() {
+                    self.insert_text(&ws);
+                }
+            }
             Token::Comment(c) => self.insert_comment(&c),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
@@ -1766,7 +1775,12 @@ impl Builder {
 
     fn process_after_frameset(&mut self, token: Token) {
         match token {
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Text(t) => {
+                let ws: String = t.chars().filter(|&c| is_ascii_whitespace(c)).collect();
+                if !ws.is_empty() {
+                    self.insert_text(&ws);
+                }
+            }
             Token::Comment(c) => self.insert_comment(&c),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
@@ -1809,7 +1823,7 @@ impl Builder {
                 }),
                 _ => {}
             },
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {
+            Token::Text(t) if t.chars().all(is_ascii_whitespace) => {
                 self.process_in_body(Token::Text(t));
             }
             _ => {}
@@ -1874,12 +1888,27 @@ impl Builder {
     }
 
     fn step(&mut self, token: Token) {
+        let token = if self.ignore_lf {
+            self.ignore_lf = false;
+            match token {
+                Token::Text(t) if t.starts_with('\n') => {
+                    let rest = t[1..].to_string();
+                    if rest.is_empty() {
+                        return;
+                    }
+                    Token::Text(rest)
+                }
+                other => other,
+            }
+        } else {
+            token
+        };
         match self.mode {
             Mode::Initial => match token {
-                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
+                Token::Text(t) if t.chars().all(is_ascii_whitespace) => {}
                 Token::Comment(c) => self.insert_comment(&c),
-                Token::Doctype(html5) => {
-                    self.quirks = !html5;
+                Token::Doctype(mode) => {
+                    self.quirks = mode == DoctypeMode::Quirks;
                 }
                 other => {
                     self.mode = Mode::BeforeHtml;
@@ -1889,7 +1918,7 @@ impl Builder {
             Mode::BeforeHtml => match token {
                 Token::Doctype(_) => {}
                 Token::Comment(c) => self.insert_comment(&c),
-                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
+                Token::Text(t) if t.chars().all(is_ascii_whitespace) => {}
                 Token::StartTag { name, attrs, .. } if name == "html" => {
                     if let Kind::Element {
                         attrs: ref mut a, ..
@@ -1908,7 +1937,7 @@ impl Builder {
                 Token::Text(t) => {
                     // Espaço inicial e NUL antes do head não ficam na árvore.
                     let t = t.replace('\0', "");
-                    let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                    let split = t.find(|c: char| !is_ascii_whitespace(c)).unwrap_or(t.len());
                     let rest = &t[split..];
                     if rest.is_empty() {
                         return;
@@ -1945,6 +1974,8 @@ impl Builder {
                     self.mode = Mode::InHead;
                     self.reprocess(token);
                 }
+                // Qualquer outro end tag em "before head" é ignorado.
+                Token::EndTag { .. } => {}
                 other => {
                     let id = self.insert_element("head", HashMap::new());
                     self.head = Some(id);
@@ -1979,7 +2010,7 @@ impl Builder {
                     let id = self.arena.make(Kind::Comment(c));
                     self.arena.attach(root, None, id);
                 }
-                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {
+                Token::Text(t) if t.chars().all(is_ascii_whitespace) => {
                     self.process_in_body(Token::Text(t));
                 }
                 Token::StartTag { ref name, .. } if name == "html" => {

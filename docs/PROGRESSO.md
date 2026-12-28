@@ -291,10 +291,36 @@
 - 60 testes no workspace (58 unitários + 2 conformidade), `clippy -D warnings`
   e `fmt` limpos
 
+## 2026-12-28 — Tree construction: DOCTYPE e comentários ao nível do documento (1278/1278) ✅
+
+- `gecko/tests/html5lib_tree_construction.rs`: o harness passa a aceitar nós ao
+  nível do documento (`<!DOCTYPE>`, comentários, PI) no dump `#document` — casos
+  que antes eram ignorados **686 → 1278** casos elegíveis (mais 592)
+- Correções no parser/tree builder reveladas pelos novos casos:
+  - `parser::parse`: pré-processamento WHATWG normaliza CR LF e CR para LF
+  - DOCTYPE: token passa a carregar `DoctypeMode` (no-quirks / limited-quirks /
+    quirks) calculado com as listas oficiais de public/system identifiers da spec
+  - `</` seguido de não-letra vira comentário *bogus* (exceto `</>` ignorado e
+    `</` em EOF como texto); `</ COMMENT >` deixa de virar texto
+  - espaços: o tree builder passa a usar **ASCII whitespace** (não
+    `char::is_whitespace`), pelo que `&ThickSpace;`/NBSP ficam no `<body>`
+  - `<pre>`, `<listing>` e `<textarea>` ignoram um LF inicial
+  - `<plaintext>` mantém o modo `InBody` e reconstrói os formatadores ativos
+  - `<frameset>`/pós-`<frameset>`: só caracteres de espaço ASCII são inseridos
+  - `BeforeHead`: end tags que não `head/body/html/br` são ignoradas
+  - adoption agency: *foster relocation* usa o **último** `<table>` da pilha
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **1278/1278 (100,0%)** nos casos elegíveis (442 ignorados: template, PI,
+  SVG/MathML, atributos com namespace; 253 casos de fragmento/scripting fora
+  do total)
+- Novo teste unitário: `doctype_quirks_pre_lf_plaintext_and_bogus_end_tags`
+- 61 testes no workspace (59 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos
+
 ## Próximos passos (2026-12-28)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Fragmentos, scripting, SVG/MathML e template nos casos ignorados do tree construction WPT
+- Tree construction: fragmentos (`#document-fragment`), template, PI, SVG/MathML
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket

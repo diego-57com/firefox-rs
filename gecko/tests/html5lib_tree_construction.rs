@@ -4,8 +4,10 @@
 //! Os `.dat` são lidos de `<suite>/tree-construction` (ou `HTML5LIB_TREE`).
 //! Cada teste tem `#data` (input) e `#document` (dump esperado). Casos com
 //! `#document-fragment`, `#script-on`/`#script-off` ou dumps com
-//! construtores não suportados (SVG/MathML, PI, doctype, template,
-//! atributos com designador de namespace) são ignorados.
+//! construtores não suportados (SVG/MathML, PI, template, `content`,
+//! atributos com designador de namespace) são ignorados. Nós ao nível do
+//! documento (DOCTYPE, comentários, PI) não entram na serialização porque
+//! `Document` contém apenas os filhos elemento de `<html>`.
 //! O dump é convertido em HTML e comparam-se as árvores produzidas por
 //! `gecko::parser::parse` para `input` e para o HTML esperado (mesmo
 //! método do harness de tokenizer).
@@ -242,6 +244,17 @@ fn dump_to_expected(lines: &[String]) -> Option<String> {
     let mut s = String::new();
     let mut i = 0;
     while i < lines.len() {
+        // Nós ao nível do documento que não são elementos (`<!DOCTYPE>`,
+        // instruções de processamento e comentários) não entram na
+        // serialização do `Document` (que contém os filhos de `<html>`).
+        if let Some((0, content)) = parse_dump_line(&lines[i])
+            && (content.starts_with("<!DOCTYPE")
+                || content.starts_with("<?")
+                || parse_comment_line(&content).is_some())
+        {
+            i += 1;
+            continue;
+        }
         let el = parse_element_at(lines, &mut i, 0)?;
         if el.tag == "html" {
             for child in &el.children {

@@ -159,10 +159,22 @@ fn is_raw_text(tag: &str) -> bool {
     )
 }
 
+/// Modo de quirks decidido por um DOCTYPE (spec WHATWG, inserção inicial).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DoctypeMode {
+    NoQuirks,
+    LimitedQuirks,
+    Quirks,
+}
+
+/// Espaço ASCII HTML (U+0009, U+000A, U+000C, U+000D, U+0020).
+pub(crate) fn is_ascii_whitespace(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' ')
+}
+
 #[derive(Debug)]
 pub(crate) enum Token {
-    /// `true` quando é um `<!doctype html>` simples (modo sem quirks).
-    Doctype(bool),
+    Doctype(DoctypeMode),
     StartTag {
         name: String,
         attrs: Vec<(String, String)>,
@@ -173,6 +185,182 @@ pub(crate) enum Token {
     },
     Text(String),
     Comment(String),
+}
+
+const QUIRKS_PUBLIC_EXACT: [&str; 3] = [
+    "-//w3o//dtd w3 html strict 3.0//en//",
+    "-/w3c/dtd html 4.0 transitional/en",
+    "html",
+];
+
+const QUIRKS_PUBLIC_PREFIX: [&str; 55] = [
+    "+//silmaril//dtd html pro v0r11 19970101//",
+    "-//as//dtd html 3.0 aswedit + extensions//",
+    "-//advasoft ltd//dtd html 3.0 aswedit + extensions//",
+    "-//ietf//dtd html 2.0 level 1//",
+    "-//ietf//dtd html 2.0 level 2//",
+    "-//ietf//dtd html 2.0 strict level 1//",
+    "-//ietf//dtd html 2.0 strict level 2//",
+    "-//ietf//dtd html 2.0 strict//",
+    "-//ietf//dtd html 2.0//",
+    "-//ietf//dtd html 2.1e//",
+    "-//ietf//dtd html 3.0//",
+    "-//ietf//dtd html 3.2 final//",
+    "-//ietf//dtd html 3.2//",
+    "-//ietf//dtd html 3//",
+    "-//ietf//dtd html level 0//",
+    "-//ietf//dtd html level 1//",
+    "-//ietf//dtd html level 2//",
+    "-//ietf//dtd html level 3//",
+    "-//ietf//dtd html strict level 0//",
+    "-//ietf//dtd html strict level 1//",
+    "-//ietf//dtd html strict level 2//",
+    "-//ietf//dtd html strict level 3//",
+    "-//ietf//dtd html strict//",
+    "-//ietf//dtd html//",
+    "-//metrius//dtd metrius presentational//",
+    "-//microsoft//dtd internet explorer 2.0 html strict//",
+    "-//microsoft//dtd internet explorer 2.0 html//",
+    "-//microsoft//dtd internet explorer 2.0 tables//",
+    "-//microsoft//dtd internet explorer 3.0 html strict//",
+    "-//microsoft//dtd internet explorer 3.0 html//",
+    "-//microsoft//dtd internet explorer 3.0 tables//",
+    "-//netscape comm. corp.//dtd html//",
+    "-//netscape comm. corp.//dtd strict html//",
+    "-//o'reilly and associates//dtd html 2.0//",
+    "-//o'reilly and associates//dtd html extended 1.0//",
+    "-//o'reilly and associates//dtd html extended relaxed 1.0//",
+    "-//sq//dtd html 2.0 hotmetal + extensions//",
+    "-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//",
+    "-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//",
+    "-//spyglass//dtd html 2.0 extended//",
+    "-//sun microsystems corp.//dtd hotjava html//",
+    "-//sun microsystems corp.//dtd hotjava strict html//",
+    "-//w3c//dtd html 3 1995-03-24//",
+    "-//w3c//dtd html 3.2 draft//",
+    "-//w3c//dtd html 3.2 final//",
+    "-//w3c//dtd html 3.2//",
+    "-//w3c//dtd html 3.2s draft//",
+    "-//w3c//dtd html 4.0 frameset//",
+    "-//w3c//dtd html 4.0 transitional//",
+    "-//w3c//dtd html experimental 19960712//",
+    "-//w3c//dtd html experimental 970421//",
+    "-//w3c//dtd w3 html//",
+    "-//w3o//dtd w3 html 3.0//",
+    "-//webtechs//dtd mozilla html 2.0//",
+    "-//webtechs//dtd mozilla html//",
+];
+
+fn skip_ascii_ws(c: &[char], i: &mut usize) {
+    while *i < c.len() && is_ascii_whitespace(c[*i]) {
+        *i += 1;
+    }
+}
+
+fn read_doctype_quoted(c: &[char], i: &mut usize) -> Option<String> {
+    skip_ascii_ws(c, i);
+    if *i < c.len() && (c[*i] == '"' || c[*i] == '\'') {
+        let quote = c[*i];
+        *i += 1;
+        let mut s = String::new();
+        while *i < c.len() && c[*i] != quote {
+            s.push(c[*i]);
+            *i += 1;
+        }
+        if *i < c.len() {
+            *i += 1;
+        }
+        Some(s)
+    } else {
+        None
+    }
+}
+
+fn starts_with_ci(c: &[char], pos: usize, needle: &str) -> bool {
+    needle.chars().enumerate().all(|(k, n)| {
+        c.get(pos + k)
+            .is_some_and(|ch| ch.to_ascii_lowercase() == n)
+    })
+}
+
+/// Classifica o DOCTYPE segundo as listas de quirks / limited-quirks da spec.
+fn classify_doctype(rest: &[char]) -> DoctypeMode {
+    let mut i = 0;
+    skip_ascii_ws(rest, &mut i);
+    let mut name = String::new();
+    while i < rest.len() && !is_ascii_whitespace(rest[i]) {
+        name.push(rest[i].to_ascii_lowercase());
+        i += 1;
+    }
+    if name != "html" {
+        return DoctypeMode::Quirks;
+    }
+    skip_ascii_ws(rest, &mut i);
+    let mut public_id: Option<String> = None;
+    let mut system_id: Option<String> = None;
+    if starts_with_ci(rest, i, "public") {
+        i += 6;
+        let Some(pid) = read_doctype_quoted(rest, &mut i) else {
+            return DoctypeMode::Quirks;
+        };
+        public_id = Some(pid);
+        skip_ascii_ws(rest, &mut i);
+        if i < rest.len() && (rest[i] == '"' || rest[i] == '\'') {
+            let Some(sid) = read_doctype_quoted(rest, &mut i) else {
+                return DoctypeMode::Quirks;
+            };
+            system_id = Some(sid);
+            skip_ascii_ws(rest, &mut i);
+        }
+        if i < rest.len() {
+            return DoctypeMode::Quirks;
+        }
+    } else if starts_with_ci(rest, i, "system") {
+        i += 6;
+        let Some(sid) = read_doctype_quoted(rest, &mut i) else {
+            return DoctypeMode::Quirks;
+        };
+        system_id = Some(sid);
+        skip_ascii_ws(rest, &mut i);
+        if i < rest.len() {
+            return DoctypeMode::Quirks;
+        }
+    } else if i < rest.len() {
+        return DoctypeMode::Quirks;
+    }
+
+    let public_lc = public_id.as_deref().map(str::to_ascii_lowercase);
+    let sys_missing_or_empty = system_id.as_deref().is_none_or(str::is_empty);
+    let public_is_401 = public_lc.as_deref().is_some_and(|p| {
+        p.starts_with("-//w3c//dtd html 4.01 frameset//")
+            || p.starts_with("-//w3c//dtd html 4.01 transitional//")
+    });
+    if let Some(p) = &public_lc {
+        if QUIRKS_PUBLIC_EXACT.contains(&p.as_str())
+            || QUIRKS_PUBLIC_PREFIX.iter().any(|pre| p.starts_with(pre))
+        {
+            return DoctypeMode::Quirks;
+        }
+        if public_is_401 && sys_missing_or_empty {
+            return DoctypeMode::Quirks;
+        }
+    }
+    if system_id.as_deref().is_some_and(|s| {
+        s.eq_ignore_ascii_case("http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd")
+    }) {
+        return DoctypeMode::Quirks;
+    }
+    if let Some(p) = &public_lc {
+        if p.starts_with("-//w3c//dtd xhtml 1.0 frameset//")
+            || p.starts_with("-//w3c//dtd xhtml 1.0 transitional//")
+        {
+            return DoctypeMode::LimitedQuirks;
+        }
+        if public_is_401 && !sys_missing_or_empty {
+            return DoctypeMode::LimitedQuirks;
+        }
+    }
+    DoctypeMode::NoQuirks
 }
 
 /// Remapeamento WHATWG de referências numéricas (0x80..=0x9F → Windows-1252).
@@ -289,7 +477,7 @@ fn raw_close_at(chars: &[char], pos: usize, tag: &str) -> bool {
     }
     match chars.get(pos + 2 + tag.len()) {
         None => false,
-        Some(c) => c.is_whitespace() || *c == '/' || *c == '>',
+        Some(c) => is_ascii_whitespace(*c) || *c == '/' || *c == '>',
     }
 }
 
@@ -342,7 +530,7 @@ fn tokenize_script(chars: &[char], i: &mut usize, tokens: &mut Vec<Token>) {
                     *i += 3;
                     st = St::Data;
                 } else if starts_with_at_ci(chars, *i, "<script")
-                    && matches!(chars.get(*i + 7), Some(c) if c.is_whitespace() || *c == '/' || *c == '>')
+                    && matches!(chars.get(*i + 7), Some(c) if is_ascii_whitespace(*c) || *c == '/' || *c == '>')
                 {
                     text.push_str(&chars[*i..*i + 7].iter().collect::<String>());
                     *i += 7;
@@ -512,25 +700,15 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 .map(|c| c.to_ascii_lowercase())
                 .eq("doctype".chars())
         {
-            let start = i + 2;
+            let rest_start = i + 9;
             while i < chars.len() && chars[i] != '>' {
                 i += 1;
             }
-            let raw: String = chars[start..i].iter().collect();
-            let html5 = raw
-                .trim()
-                .strip_prefix("doctype")
-                .or_else(|| {
-                    raw.trim()
-                        .get(..7)
-                        .filter(|p| p.eq_ignore_ascii_case("doctype"))
-                        .map(|_| raw.trim().get(7..).unwrap_or(""))
-                })
-                .is_some_and(|rest| rest.trim().eq_ignore_ascii_case("html"));
+            let mode = classify_doctype(&chars[rest_start..i]);
             if i < chars.len() {
                 i += 1;
             }
-            tokens.push(Token::Doctype(html5));
+            tokens.push(Token::Doctype(mode));
             continue;
         }
 
@@ -564,13 +742,43 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             i += 1;
             continue;
         }
+        if is_end {
+            // Estado "end tag open": `</` seguido de algo que não é letra.
+            match chars.get(i + 2) {
+                None => {
+                    tokens.push(Token::Text("</".to_string()));
+                    i = chars.len();
+                    continue;
+                }
+                Some('>') => {
+                    // `</>`: parse error, token ignorado.
+                    i += 3;
+                    continue;
+                }
+                Some(c) if !c.is_ascii_alphabetic() => {
+                    // Comentário bogus: tudo até `>` (exclusive).
+                    i += 2;
+                    let mut data = String::new();
+                    while i < chars.len() && chars[i] != '>' {
+                        data.push(chars[i]);
+                        i += 1;
+                    }
+                    if i < chars.len() {
+                        i += 1;
+                    }
+                    tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
+                    continue;
+                }
+                _ => {}
+            }
+        }
         i += if is_end { 2 } else { 1 };
 
         let mut name = String::new();
         // Estado "tag name": tudo exceto espaço, `/` e `>` faz parte do nome
         // (incluindo `<`, aspas e `\`).
         while i < chars.len()
-            && !chars[i].is_whitespace()
+            && !is_ascii_whitespace(chars[i])
             && chars[i] != '/'
             && chars[i] != '>'
             && chars[i] != '\0'
@@ -619,7 +827,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
         let mut self_closing = false;
         let mut complete = false;
         loop {
-            while i < chars.len() && chars[i].is_whitespace() {
+            while i < chars.len() && is_ascii_whitespace(chars[i]) {
                 i += 1;
             }
             if i >= chars.len() {
@@ -645,7 +853,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             let mut attr_name = String::new();
             while i < chars.len()
                 && chars[i] != '='
-                && !chars[i].is_whitespace()
+                && !is_ascii_whitespace(chars[i])
                 && chars[i] != '>'
                 && chars[i] != '/'
                 && chars[i] != '\0'
@@ -657,13 +865,13 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 i += 1;
                 continue;
             }
-            while i < chars.len() && chars[i].is_whitespace() {
+            while i < chars.len() && is_ascii_whitespace(chars[i]) {
                 i += 1;
             }
             let mut value = String::new();
             if i < chars.len() && chars[i] == '=' {
                 i += 1;
-                while i < chars.len() && chars[i].is_whitespace() {
+                while i < chars.len() && is_ascii_whitespace(chars[i]) {
                     i += 1;
                 }
                 if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
@@ -677,7 +885,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                         i += 1;
                     }
                 } else {
-                    while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '>' {
+                    while i < chars.len() && !is_ascii_whitespace(chars[i]) && chars[i] != '>' {
                         value.push(chars[i]);
                         i += 1;
                     }
@@ -705,6 +913,14 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
 
 pub fn parse(html: &str) -> Node {
     let html = html.strip_prefix('\u{FEFF}').unwrap_or(html);
+    // Pré-processamento WHATWG: CR LF e CR isolado passam a LF.
+    let normalized;
+    let html = if html.contains('\r') {
+        normalized = html.replace("\r\n", "\n").replace('\r', "\n");
+        normalized.as_str()
+    } else {
+        html
+    };
     crate::tree::build(tokenize(html))
 }
 
@@ -838,5 +1054,62 @@ mod tests {
             parse("<select><button><selectedcontent></button><option>X<option selected>Y</select>");
         let sc = find(&doc, "selectedcontent").unwrap();
         assert_eq!(sc.text_content(), "Y");
+    }
+
+    #[test]
+    fn doctype_quirks_pre_lf_plaintext_and_bogus_end_tags() {
+        // Limited quirks (XHTML Frameset) fecha <p> com <table>; HTML 4.01
+        // Transitional sem system id fica em quirks mode.
+        let doc = parse(
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Frameset//EN\" \
+             \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-frameset.dtd\"><p><table></table>",
+        );
+        assert!(find(&doc, "table").is_some());
+        let doc = parse(
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\"><p><table></table>",
+        );
+        let p = find(&doc, "p").unwrap();
+        assert!(find(p, "table").is_some());
+
+        // LF inicial depois de <pre>, <listing> e <textarea> é ignorado;
+        // CR é normalizado para LF no pré-processamento.
+        assert_eq!(
+            find(&parse("<pre>\nX</pre>"), "pre")
+                .unwrap()
+                .text_content(),
+            "X"
+        );
+        assert_eq!(
+            find(&parse("<pre>\rA</pre>"), "pre")
+                .unwrap()
+                .text_content(),
+            "A"
+        );
+        assert_eq!(
+            find(&parse("<textarea>\nfoo</textarea>"), "textarea")
+                .unwrap()
+                .text_content(),
+            "foo"
+        );
+
+        // Espaço Unicode não é espaço ASCII HTML: &ThickSpace; fica no body.
+        let doc = parse("<!DOCTYPE html>&ThickSpace;");
+        assert_eq!(
+            find(&doc, "body").unwrap().text_content(),
+            "\u{205f}\u{200a}"
+        );
+
+        // <plaintext> reconstrói os elementos de formatação ativos.
+        let doc = parse("<!doctype html><p><a><plaintext>b");
+        let pl = find(&doc, "plaintext").unwrap();
+        assert_eq!(find(pl, "a").unwrap().text_content(), "b");
+
+        // `</` seguido de não-letra vira comentário bogus (não texto).
+        let doc = parse("</ COMMENT >");
+        assert_eq!(find(&doc, "body").unwrap().text_content(), "");
+
+        // Em <frameset> só os espaços ASCII do texto são inseridos.
+        let doc = parse("<!DOCTYPE html><frameset> te st");
+        assert_eq!(find(&doc, "frameset").unwrap().text_content(), "  ");
     }
 }
