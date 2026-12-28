@@ -25,8 +25,9 @@ enum Mode {
     InTableBody,
     InRow,
     InCell,
-    InSelect,
     InFrameset,
+    AfterFrameset,
+    AfterAfterFrameset,
     AfterBody,
     AfterAfterBody,
 }
@@ -118,6 +119,26 @@ impl Arena {
             self.nodes[c].parent = Some(to);
         }
         self.nodes[to].children = children;
+    }
+
+    /// Cópia profunda de um nó e dos seus descendentes (para `<selectedcontent>`).
+    fn deep_clone(&mut self, id: usize) -> usize {
+        let kind = match &self.nodes[id].kind {
+            Kind::Element { tag, attrs } => Kind::Element {
+                tag: tag.clone(),
+                attrs: attrs.clone(),
+            },
+            Kind::Text(t) => Kind::Text(t.clone()),
+            Kind::Comment(c) => Kind::Comment(c.clone()),
+            Kind::Document => return id,
+        };
+        let new_id = self.make(kind);
+        let children = self.nodes[id].children.clone();
+        for c in children {
+            let clone = self.deep_clone(c);
+            self.attach(new_id, None, clone);
+        }
+        new_id
     }
 
     fn to_node(&self, id: usize) -> Node {
@@ -239,7 +260,6 @@ fn is_special(tag: &str) -> bool {
             | "script"
             | "search"
             | "section"
-            | "select"
             | "style"
             | "summary"
             | "table"
@@ -282,6 +302,8 @@ struct Builder {
     form: Option<usize>,
     reprocess_depth: usize,
     foster: bool,
+    quirks: bool,
+    frameset_ok: bool,
 }
 
 impl Builder {
@@ -303,6 +325,8 @@ impl Builder {
             form: None,
             reprocess_depth: 0,
             foster: false,
+            quirks: true,
+            frameset_ok: true,
         }
     }
 
@@ -496,7 +520,9 @@ impl Builder {
                     continue;
                 }
             };
-            self.insert_element(&tag, attrs);
+            let new_id = self.insert_element(&tag, attrs);
+            // A entrada na lista passa a apontar para o clone reconstruído.
+            self.afe[i] = Afe::Element(new_id);
             i += 1;
         }
     }
@@ -587,30 +613,36 @@ impl Builder {
             let mut last_node = furthest_block;
             let mut node = furthest_block;
             let mut index = self.open.iter().position(|&n| n == node).unwrap();
-            for counter in 1..=3 {
+            let mut inner = 0usize;
+            let mut bookmark_moved = false;
+            loop {
+                inner += 1;
                 if index == 0 {
                     break;
                 }
                 index -= 1;
                 node = self.open[index];
+                if node == fmt {
+                    break;
+                }
+                // Após a 3.ª iteração, os elementos de formatação encontrados
+                // deixam de ser reconstruídos (saem da lista de formatação).
+                if inner > 3 {
+                    self.afe.retain(|&e| e != Afe::Element(node));
+                }
                 if !self.afe.contains(&Afe::Element(node)) {
                     self.open.remove(index);
                     continue;
                 }
-                if node == fmt {
-                    break;
-                }
-                if last_node == furthest_block
-                    && let Some(p) = self.afe.iter().position(|&e| e == Afe::Element(node))
-                {
-                    bookmark = p + 1;
-                }
                 let clone = self.arena.clone_detached(node);
                 if let Some(p) = self.afe.iter().position(|&e| e == Afe::Element(node)) {
                     self.afe[p] = Afe::Element(clone);
+                    if !bookmark_moved {
+                        bookmark = p + 1;
+                        bookmark_moved = true;
+                    }
                 }
                 self.open[index] = clone;
-                let _ = counter;
                 self.arena.detach(last_node);
                 self.arena.attach(clone, None, last_node);
                 last_node = clone;
@@ -677,9 +709,27 @@ impl Builder {
 
     fn process_in_head(&mut self, token: Token) {
         match token {
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Text(t) => {
+                // U+0000 em <head> é ignorado; o espaço inicial fica no head,
+                // o resto fecha o head e segue para "after head".
+                let t = t.replace('\0', "");
+                if t.is_empty() {
+                    return;
+                }
+                let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                let (prefix, rest) = t.split_at(split);
+                if !prefix.is_empty() {
+                    self.insert_text(prefix);
+                }
+                if rest.is_empty() {
+                    return;
+                }
+                self.pop_until("head");
+                self.mode = Mode::AfterHead;
+                self.reprocess(Token::Text(rest.to_string()));
+            }
             Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
@@ -699,6 +749,7 @@ impl Builder {
                 "template" => {
                     self.insert_element("template", HashMap::new());
                     self.afe.push(Afe::Marker);
+                    self.frameset_ok = false;
                 }
                 _ => {
                     self.pop_until("head");
@@ -727,26 +778,32 @@ impl Builder {
                 "template" => {}
                 _ => {}
             },
-            Token::Text(t) => {
-                self.pop_until("head");
-                self.mode = Mode::AfterHead;
-                self.reprocess(Token::Text(t));
-            }
         }
     }
 
     fn process_after_head(&mut self, token: Token) {
         match token {
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {
-                if let Some(head) = self.head {
-                    let id = self.arena.make(Kind::Text(t));
-                    self.arena.attach(head, None, id);
-                } else {
-                    self.insert_text(&t);
+            Token::Text(t) => {
+                let t = t.replace('\0', "");
+                if t.is_empty() {
+                    return;
                 }
+                let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                let (prefix, rest) = t.split_at(split);
+                if !prefix.is_empty() {
+                    // Espaço em "after head" entra no <html>, não no <head>.
+                    self.insert_text(prefix);
+                }
+                if rest.is_empty() {
+                    return;
+                }
+                let id = self.insert_element("body", HashMap::new());
+                self.body = Some(id);
+                self.mode = Mode::InBody;
+                self.reprocess(Token::Text(rest.to_string()));
             }
             Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
@@ -756,6 +813,7 @@ impl Builder {
                 "body" => {
                     let id = self.insert_element("body", attrs.into_iter().collect());
                     self.body = Some(id);
+                    self.frameset_ok = false;
                     self.mode = Mode::InBody;
                 }
                 "frameset" => {
@@ -780,6 +838,7 @@ impl Builder {
                 _ => {
                     let id = self.insert_element("body", HashMap::new());
                     self.body = Some(id);
+                    self.frameset_ok = true;
                     self.mode = Mode::InBody;
                     self.reprocess(Token::StartTag {
                         name,
@@ -793,50 +852,27 @@ impl Builder {
                 "body" | "html" | "br" => {
                     let id = self.insert_element("body", HashMap::new());
                     self.body = Some(id);
+                    self.frameset_ok = true;
                     self.mode = Mode::InBody;
                     self.reprocess(Token::EndTag { name });
                 }
                 _ => {}
             },
-            Token::Text(t) => {
-                // Whitespace e NUL antes do corpo vão para <head>; o resto inicia <body>.
-                let split = t
-                    .find(|c: char| c != '\0' && !c.is_whitespace())
-                    .unwrap_or(t.len());
-                let (prefix, rest) = t.split_at(split);
-                if let Some(head) = self.head
-                    && !prefix.is_empty()
-                {
-                    let id = self.arena.make(Kind::Text(prefix.to_string()));
-                    self.arena.attach(head, None, id);
-                }
-                if rest.is_empty() {
-                    return;
-                }
-                let id = self.insert_element("body", HashMap::new());
-                self.body = Some(id);
-                self.mode = Mode::InBody;
-                self.reprocess(Token::Text(rest.to_string()));
-            }
         }
     }
 
     fn process_in_table(&mut self, token: Token) {
         match token {
             Token::Text(t) if !t.chars().all(|c| c.is_whitespace()) => {
-                let t = t.replace('\0', "");
-                if t.is_empty() {
-                    return;
-                }
+                // Texto não vazio numa tabela é foster-parented pelas regras de
+                // "in body" (o que reconstrói a lista de formatação ativa).
                 self.foster = true;
-                let (parent, before) = self.appropriate_place();
+                self.process_in_body(Token::Text(t));
                 self.foster = false;
-                let id = self.arena.make(Kind::Text(t));
-                self.arena.attach(parent, before, id);
             }
             Token::Text(t) => self.insert_text(&t),
             Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "caption" => {
                     self.clear_back_to_table_context("table");
@@ -850,8 +886,14 @@ impl Builder {
                     self.mode = Mode::InColumnGroup;
                 }
                 "col" => {
+                    self.clear_back_to_table_context("table");
                     self.insert_element("colgroup", HashMap::new());
-                    self.insert_void("col", attrs.into_iter().collect());
+                    self.mode = Mode::InColumnGroup;
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing: false,
+                    });
                 }
                 "tbody" | "tfoot" | "thead" => {
                     self.clear_back_to_table_context("table");
@@ -859,6 +901,7 @@ impl Builder {
                     self.mode = Mode::InTableBody;
                 }
                 "td" | "th" | "tr" => {
+                    self.clear_back_to_table_context("table");
                     self.insert_element("tbody", HashMap::new());
                     self.mode = Mode::InTableBody;
                     self.reprocess(Token::StartTag {
@@ -893,11 +936,14 @@ impl Builder {
                     self.foster = false;
                 }
                 "form" => {
-                    let id = self.insert(Kind::Element {
-                        tag: "form".into(),
-                        attrs: attrs.into_iter().collect(),
-                    });
-                    self.form = Some(id);
+                    if self.form.is_none()
+                        && !self.in_table_scope("td")
+                        && !self.in_table_scope("th")
+                    {
+                        let id = self.insert_element("form", attrs.into_iter().collect());
+                        self.form = Some(id);
+                        self.pop();
+                    }
                 }
                 _ => {
                     self.foster = true;
@@ -984,9 +1030,8 @@ impl Builder {
 
     fn process_in_column_group(&mut self, token: Token) {
         match token {
-            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
             Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
@@ -1029,10 +1074,20 @@ impl Builder {
                 }
             },
             Token::Text(t) => {
+                // O prefixo de espaços fica no <colgroup>; o resto fecha-o e
+                // é reprocessado em "in table".
+                let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                let (prefix, rest) = t.split_at(split);
+                if !prefix.is_empty() {
+                    self.insert_text(prefix);
+                }
+                if rest.is_empty() {
+                    return;
+                }
                 if self.current_tag() == "colgroup" {
                     self.pop();
                     self.mode = Mode::InTable;
-                    self.reprocess(Token::Text(t));
+                    self.reprocess(Token::Text(rest.to_string()));
                 }
             }
         }
@@ -1065,6 +1120,21 @@ impl Builder {
                         attrs,
                         self_closing: false,
                     });
+                }
+                "caption" | "col" | "colgroup" | "tbody" | "tfoot" | "thead" => {
+                    if self.in_table_scope("tbody")
+                        || self.in_table_scope("thead")
+                        || self.in_table_scope("tfoot")
+                    {
+                        self.clear_back_to_table_context("tbody");
+                        self.pop();
+                        self.mode = Mode::InTable;
+                        self.reprocess(Token::StartTag {
+                            name,
+                            attrs,
+                            self_closing: false,
+                        });
+                    }
                 }
                 _ => self.process_in_table(Token::StartTag {
                     name,
@@ -1219,10 +1289,6 @@ impl Builder {
         for &id in self.open.iter().rev() {
             let tag = self.arena.tag(id);
             match tag {
-                "select" => {
-                    self.mode = Mode::InSelect;
-                    return;
-                }
                 "td" | "th" => {
                     self.mode = Mode::InCell;
                     return;
@@ -1297,6 +1363,7 @@ impl Builder {
                         });
                     }
                     "body" => {
+                        self.frameset_ok = false;
                         if let Some(b) = self.body
                             && let Kind::Element {
                                 attrs: ref mut a, ..
@@ -1311,10 +1378,6 @@ impl Builder {
                     | "dialog" | "dir" | "div" | "dl" | "fieldset" | "figcaption" | "figure"
                     | "footer" | "header" | "hgroup" | "main" | "menu" | "nav" | "ol" | "p"
                     | "search" | "section" | "summary" | "ul" => {
-                        if self.in_button_scope("button") {
-                            self.generate_implied_end_tags(None);
-                            self.pop_until("button");
-                        }
                         if self.in_button_scope("p") {
                             self.close_p();
                         }
@@ -1334,6 +1397,7 @@ impl Builder {
                             self.close_p();
                         }
                         self.insert_element(&name, attrs);
+                        self.frameset_ok = false;
                     }
                     "form" => {
                         let p_in_scope = self.in_button_scope("p");
@@ -1347,6 +1411,7 @@ impl Builder {
                         }
                     }
                     "li" => {
+                        self.frameset_ok = false;
                         for i in (0..self.open.len()).rev() {
                             let id = self.open[i];
                             let t = self.arena.tag(id).to_string();
@@ -1365,6 +1430,7 @@ impl Builder {
                         self.insert_element("li", attrs);
                     }
                     "dd" | "dt" => {
+                        self.frameset_ok = false;
                         for i in (0..self.open.len()).rev() {
                             let id = self.open[i];
                             let t = self.arena.tag(id).to_string();
@@ -1396,6 +1462,7 @@ impl Builder {
                         }
                         self.reconstruct_afe();
                         self.insert_element("button", attrs);
+                        self.frameset_ok = false;
                     }
                     "a" => {
                         if let Some(old) = self.last_afe("a") {
@@ -1407,11 +1474,6 @@ impl Builder {
                         let id = self.insert_element("a", attrs);
                         self.push_afe(id);
                     }
-                    t if is_formatting(t) => {
-                        self.reconstruct_afe();
-                        let id = self.insert_element(&name, attrs);
-                        self.push_afe(id);
-                    }
                     "nobr" => {
                         self.reconstruct_afe();
                         if self.in_scope("nobr") {
@@ -1421,32 +1483,69 @@ impl Builder {
                         let id = self.insert_element("nobr", attrs);
                         self.push_afe(id);
                     }
+                    t if is_formatting(t) => {
+                        self.reconstruct_afe();
+                        let id = self.insert_element(&name, attrs);
+                        self.push_afe(id);
+                    }
                     "applet" | "marquee" | "object" => {
                         self.reconstruct_afe();
                         self.insert_element(&name, attrs);
                         self.afe.push(Afe::Marker);
+                        self.frameset_ok = false;
                     }
                     "table" => {
-                        if self.in_button_scope("p") {
+                        // Em quirks mode a tabela não fecha um <p> aberto.
+                        if !self.quirks && self.in_button_scope("p") {
                             self.close_p();
                         }
                         self.insert_element("table", attrs);
+                        self.frameset_ok = false;
                         self.mode = Mode::InTable;
+                    }
+                    "frameset" => {
+                        let body = (self.open.len() > 1 && self.arena.tag(self.open[1]) == "body")
+                            .then(|| self.open[1]);
+                        if let Some(body) = body
+                            && self.frameset_ok
+                        {
+                            self.arena.detach(body);
+                            self.body = None;
+                            while self.open.len() > 1 {
+                                self.pop();
+                            }
+                            self.insert_element("frameset", attrs);
+                            self.mode = Mode::InFrameset;
+                        }
                     }
                     "area" | "br" | "embed" | "img" | "keygen" | "wbr" => {
                         self.reconstruct_afe();
                         self.insert_void(&name, attrs);
+                        self.frameset_ok = false;
                     }
                     "input" => {
+                        if self.in_scope("select") {
+                            self.pop_until("select");
+                        }
+                        let hidden = attrs
+                            .get("type")
+                            .is_some_and(|v| v.eq_ignore_ascii_case("hidden"));
                         self.reconstruct_afe();
                         self.insert_void("input", attrs);
+                        if !hidden {
+                            self.frameset_ok = false;
+                        }
                     }
                     "param" | "source" | "track" => self.insert_void(&name, attrs),
                     "hr" => {
                         if self.in_button_scope("p") {
                             self.close_p();
                         }
+                        if self.in_scope("select") {
+                            self.generate_implied_end_tags(None);
+                        }
                         self.insert_void("hr", attrs);
+                        self.frameset_ok = false;
                     }
                     "image" => {
                         self.reconstruct_afe();
@@ -1454,6 +1553,7 @@ impl Builder {
                     }
                     "textarea" => {
                         self.insert_element("textarea", attrs);
+                        self.frameset_ok = false;
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
                     }
@@ -1463,11 +1563,13 @@ impl Builder {
                         }
                         self.reconstruct_afe();
                         self.insert_element("xmp", attrs);
+                        self.frameset_ok = false;
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
                     }
                     "iframe" => {
                         self.insert_element("iframe", attrs);
+                        self.frameset_ok = false;
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
                     }
@@ -1477,25 +1579,49 @@ impl Builder {
                         self.mode = Mode::Text;
                     }
                     "select" => {
-                        self.reconstruct_afe();
-                        self.insert_element("select", attrs);
-                        self.mode = Mode::InSelect;
+                        // Spec atual: <select> dentro de <select> apenas fecha o
+                        // exterior; o novo token é ignorado.
+                        if self.in_scope("select") {
+                            self.pop_until("select");
+                        } else {
+                            self.reconstruct_afe();
+                            self.insert_element("select", attrs);
+                            self.frameset_ok = false;
+                        }
                     }
-                    "optgroup" | "option" => {
-                        if self.current_tag() == "option" {
+                    "option" => {
+                        if self.in_scope("select") {
+                            self.generate_implied_end_tags(Some("optgroup"));
+                        } else if self.current_tag() == "option" {
                             self.pop();
                         }
                         self.reconstruct_afe();
-                        self.insert_element(&name, attrs);
+                        self.insert_element("option", attrs);
                     }
-                    "rb" | "rp" | "rt" | "rtc" => {
+                    "optgroup" => {
+                        if self.in_scope("select") {
+                            self.generate_implied_end_tags(None);
+                        } else if self.current_tag() == "option" {
+                            self.pop();
+                        }
+                        self.reconstruct_afe();
+                        self.insert_element("optgroup", attrs);
+                    }
+                    "rb" | "rtc" => {
                         if self.in_scope("ruby") {
                             self.generate_implied_end_tags(None);
                         }
                         self.insert_element(&name, attrs);
                     }
-                    "caption" | "col" | "colgroup" | "frame" | "frameset" | "head" | "tbody"
-                    | "td" | "tfoot" | "th" | "thead" | "tr" => {}
+                    "rp" | "rt" => {
+                        // "generate implied end tags, except for rtc elements"
+                        if self.in_scope("ruby") {
+                            self.generate_implied_end_tags(Some("rtc"));
+                        }
+                        self.insert_element(&name, attrs);
+                    }
+                    "caption" | "col" | "colgroup" | "frame" | "head" | "tbody" | "td"
+                    | "tfoot" | "th" | "thead" | "tr" => {}
                     _ => {
                         self.reconstruct_afe();
                         self.insert_element(&name, attrs);
@@ -1518,7 +1644,7 @@ impl Builder {
                 "address" | "article" | "aside" | "blockquote" | "button" | "center"
                 | "details" | "dialog" | "dir" | "div" | "dl" | "fieldset" | "figcaption"
                 | "figure" | "footer" | "header" | "hgroup" | "listing" | "main" | "menu"
-                | "nav" | "ol" | "pre" | "search" | "section" | "summary" | "ul" => {
+                | "nav" | "ol" | "pre" | "search" | "section" | "select" | "summary" | "ul" => {
                     if self.in_scope(&name) {
                         self.generate_implied_end_tags(None);
                         self.pop_until(&name);
@@ -1588,6 +1714,12 @@ impl Builder {
             Token::Text(text) => {
                 // Na spec destes casos de teste, U+0000 em texto é ignorado.
                 let text = text.replace('\0', "");
+                if text.is_empty() {
+                    return;
+                }
+                if text.chars().any(|c| !c.is_whitespace()) {
+                    self.frameset_ok = false;
+                }
                 if self.current_tag() == "plaintext" {
                     self.insert_text(&text);
                 } else {
@@ -1596,80 +1728,7 @@ impl Builder {
                 }
             }
             Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
-        }
-    }
-
-    fn process_in_select(&mut self, token: Token) {
-        match token {
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
-                "html" => self.process_in_body(Token::StartTag {
-                    name,
-                    attrs,
-                    self_closing: false,
-                }),
-                "hr" => {
-                    if self.current_tag() == "option" {
-                        self.pop();
-                    }
-                    self.insert_void("hr", HashMap::new());
-                }
-                "option" => {
-                    if self.current_tag() == "option" {
-                        self.pop();
-                    }
-                    self.insert_element("option", attrs.into_iter().collect());
-                }
-                "optgroup" => {
-                    if self.current_tag() == "option" {
-                        self.pop();
-                    }
-                    if self.current_tag() == "optgroup" {
-                        self.pop();
-                    }
-                    self.insert_element("optgroup", attrs.into_iter().collect());
-                }
-                "select" if self.in_select_scope("select") => {
-                    self.pop_until("select");
-                    self.reset_insertion_mode();
-                }
-                "input" | "keygen" | "textarea" if self.in_select_scope("select") => {
-                    self.pop_until("select");
-                    self.reset_insertion_mode();
-                    self.reprocess(Token::StartTag {
-                        name,
-                        attrs,
-                        self_closing: false,
-                    });
-                }
-                _ => {}
-            },
-            Token::EndTag { name } => match name.as_str() {
-                "optgroup" => {
-                    if self.current_tag() == "option"
-                        && self.open.len() >= 2
-                        && self.arena.tag(self.open[self.open.len() - 2]) == "optgroup"
-                    {
-                        self.pop();
-                    }
-                    if self.current_tag() == "optgroup" {
-                        self.pop();
-                    }
-                }
-                "option" => {
-                    if self.current_tag() == "option" {
-                        self.pop();
-                    }
-                }
-                "select" if self.in_select_scope("select") => {
-                    self.pop_until("select");
-                    self.reset_insertion_mode();
-                }
-                _ => {}
-            },
-            Token::Text(t) => self.insert_text(&t.replace('\0', "")),
-            Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
         }
     }
 
@@ -1677,7 +1736,7 @@ impl Builder {
         match token {
             Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
             Token::Comment(c) => self.insert_comment(&c),
-            Token::Doctype => {}
+            Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
@@ -1697,22 +1756,121 @@ impl Builder {
             },
             Token::EndTag { name } if name == "frameset" && self.current_tag() != "html" => {
                 self.pop();
+                if self.current_tag() != "frameset" {
+                    self.mode = Mode::AfterFrameset;
+                }
             }
             _ => {}
         }
     }
 
-    fn in_select_scope(&self, tag: &str) -> bool {
-        for &id in self.open.iter().rev() {
-            let t = self.arena.tag(id);
-            if t == tag {
-                return true;
+    fn process_after_frameset(&mut self, token: Token) {
+        match token {
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => self.insert_text(&t),
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::Doctype(_) => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "noframes" => self.process_in_head(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                _ => {}
+            },
+            Token::EndTag { name } if name == "html" => {
+                self.mode = Mode::AfterAfterFrameset;
             }
-            if !matches!(t, "option" | "optgroup") {
-                return false;
+            _ => {}
+        }
+    }
+
+    fn process_after_after_frameset(&mut self, token: Token) {
+        match token {
+            Token::Comment(c) => {
+                let id = self.arena.make(Kind::Comment(c));
+                self.arena.attach(0, None, id);
+            }
+            Token::Doctype(_) => {}
+            Token::StartTag { name, attrs, .. } => match name.as_str() {
+                "html" => self.process_in_body(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                "noframes" => self.process_in_head(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing: false,
+                }),
+                _ => {}
+            },
+            Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {
+                self.process_in_body(Token::Text(t));
+            }
+            _ => {}
+        }
+    }
+
+    /// `<selectedcontent>` (select personalizável) espelha o conteúdo da
+    /// opção selecionada (ou da primeira opção) do `<select>` que o contém.
+    fn sync_selectedcontent(&mut self) {
+        let selects: Vec<usize> = (0..self.arena.nodes.len())
+            .filter(|&i| self.arena.tag(i) == "select")
+            .collect();
+        for sel in selects {
+            let mut selectedcontent = None;
+            let mut first_option = None;
+            let mut selected_option = None;
+            let mut stack = vec![sel];
+            while let Some(id) = stack.pop() {
+                if id != sel {
+                    let tag = self.arena.tag(id).to_string();
+                    if tag == "selectedcontent" {
+                        if selectedcontent.is_none() {
+                            selectedcontent = Some(id);
+                        }
+                        continue;
+                    }
+                    if tag == "option" {
+                        if first_option.is_none() {
+                            first_option = Some(id);
+                        }
+                        let is_selected = matches!(
+                            &self.arena.nodes[id].kind,
+                            Kind::Element { attrs, .. } if attrs.contains_key("selected")
+                        );
+                        if is_selected && selected_option.is_none() {
+                            selected_option = Some(id);
+                        }
+                        continue;
+                    }
+                    if tag == "select" {
+                        continue;
+                    }
+                }
+                let kids = self.arena.nodes[id].children.clone();
+                for &c in kids.iter().rev() {
+                    stack.push(c);
+                }
+            }
+            let (Some(sc), Some(opt)) = (selectedcontent, selected_option.or(first_option)) else {
+                continue;
+            };
+            let old = std::mem::take(&mut self.arena.nodes[sc].children);
+            for c in old {
+                self.arena.nodes[c].parent = None;
+            }
+            let kids = self.arena.nodes[opt].children.clone();
+            for c in kids {
+                let clone = self.arena.deep_clone(c);
+                self.arena.attach(sc, None, clone);
             }
         }
-        false
     }
 
     fn step(&mut self, token: Token) {
@@ -1720,14 +1878,16 @@ impl Builder {
             Mode::Initial => match token {
                 Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
                 Token::Comment(c) => self.insert_comment(&c),
-                Token::Doctype => {}
+                Token::Doctype(html5) => {
+                    self.quirks = !html5;
+                }
                 other => {
                     self.mode = Mode::BeforeHtml;
                     self.reprocess(other);
                 }
             },
             Mode::BeforeHtml => match token {
-                Token::Doctype => {}
+                Token::Doctype(_) => {}
                 Token::Comment(c) => self.insert_comment(&c),
                 Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
                 Token::StartTag { name, attrs, .. } if name == "html" => {
@@ -1745,9 +1905,21 @@ impl Builder {
                 }
             },
             Mode::BeforeHead => match token {
-                Token::Text(t) if t.chars().all(|c| c.is_whitespace()) => {}
+                Token::Text(t) => {
+                    // Espaço inicial e NUL antes do head não ficam na árvore.
+                    let t = t.replace('\0', "");
+                    let split = t.find(|c: char| !c.is_whitespace()).unwrap_or(t.len());
+                    let rest = &t[split..];
+                    if rest.is_empty() {
+                        return;
+                    }
+                    let id = self.insert_element("head", HashMap::new());
+                    self.head = Some(id);
+                    self.mode = Mode::InHead;
+                    self.reprocess(Token::Text(rest.to_string()));
+                }
                 Token::Comment(c) => self.insert_comment(&c),
-                Token::Doctype => {}
+                Token::Doctype(_) => {}
                 Token::StartTag { name, attrs, .. } if name == "html" => {
                     let html = self.open[0];
                     if let Kind::Element {
@@ -1790,7 +1962,7 @@ impl Builder {
                     self.mode = self.original_mode;
                 }
                 Token::Comment(c) => self.insert_comment(&c),
-                Token::Doctype => {}
+                Token::Doctype(_) => {}
             },
             Mode::InTable => self.process_in_table(token),
             Mode::InColumnGroup => self.process_in_column_group(token),
@@ -1798,8 +1970,9 @@ impl Builder {
             Mode::InTableBody => self.process_in_table_body(token),
             Mode::InRow => self.process_in_row(token),
             Mode::InCell => self.process_in_cell(token),
-            Mode::InSelect => self.process_in_select(token),
             Mode::InFrameset => self.process_in_frameset(token),
+            Mode::AfterFrameset => self.process_after_frameset(token),
+            Mode::AfterAfterFrameset => self.process_after_after_frameset(token),
             Mode::AfterBody | Mode::AfterAfterBody => match token {
                 Token::Comment(c) => {
                     let root = self.open[0];
@@ -1846,14 +2019,24 @@ pub(crate) fn build(tokens: Vec<Token>) -> Node {
         }
         b.mode = b.original_mode;
     }
-    // EOF: fecha os elementos abertos e cria o body implícito sob <html>.
+    // EOF: fecha os elementos abertos e cria <head>/<body> implícitos sob <html>.
     while b.open.len() > 1 {
         b.pop();
     }
-    if b.body.is_none() && b.mode != Mode::InFrameset {
+    let frameset_mode = matches!(
+        b.mode,
+        Mode::InFrameset | Mode::AfterFrameset | Mode::AfterAfterFrameset
+    );
+    if b.head.is_none() && !frameset_mode {
+        let id = b.insert_element("head", HashMap::new());
+        b.head = Some(id);
+        b.pop();
+    }
+    if b.body.is_none() && !frameset_mode {
         let id = b.insert_element("body", HashMap::new());
         b.body = Some(id);
     }
+    b.sync_selectedcontent();
     // Document contém os filhos de <html> (compatibilidade com a API atual).
     let html = b.open[0];
     let children = b.arena.nodes[html]

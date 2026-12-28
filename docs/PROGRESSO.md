@@ -258,10 +258,43 @@
 - Teste: `js_web_apis_local_storage_fetch` verifica `localStorage`, `fetch` rejeitando (URL inválida), rejeição capturada via `then` e `console.log`
 - 58 testes no workspace (`cargo test --workspace`); clippy e fmt limpos
 
-## Próximos passos (2026-12-27)
+## 2026-12-28 — Tree construction WPT a 100% (686/686) ✅
+
+- `gecko/src/tree.rs`:
+  - modo *quirks* por omissão; `<!doctype html>` (forma simples) passa a
+    *no-quirks* — tabelas deixam de fechar `<p>` quando não há doctype
+  - flag `frameset-ok` completo, `<frameset>` em *in body* e modos
+    `AfterFrameset`/`AfterAfterFrameset`
+  - TOKENs de texto divididos conforme a spec (prefixo de espaço em `InHead`,
+    `AfterHead`, `InColumnGroup`; `BeforeHead` descarta espaço inicial/NUL)
+  - regras atuais de `ruby` (`rb`/`rtc`/`rp`/`rt`), `select` dentro de `select`,
+    `hr` fecha `option`/`optgroup`, `<selectedcontent>` espelha a opção
+    selecionada (ou primeira) no fim da árvore
+  - tabelas: `InTable`/`InTableBody`/`InColumnGroup` corrigidos, *foster
+    parenting* para texto não-branco e elementos de formatação via `InBody`,
+    `<form>` em tabela, `<input type=hidden>` sem foster
+  - *adoption agency*: remoção dos elementos de formatação depois da 3.ª
+    iteração, *bookmark* correto; reconstrução da AFE atualiza a entrada
+    para o clone; `<nobr>` antes dos formatadores; `button` fora do fecho de
+    blocos
+  - EOF cria `<head>`/`<body>` implícitos; `basefont`/`bgsound`/`command`/`keygen`
+    como void elements
+  - instruções de processamento `<?nome` truncadas no EOF são descartadas
+- `gecko/src/parser.rs`: nomes de tag/atributo aceitam `<`, aspas e `\` (parse
+  errors da spec), `<` seguido de não-letra é texto literal; tabela C1 corrigida
+  (`0x9F` → `U+0178` Ÿ)
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **604/686 (88,0%) → 686/686 (100,0%)** nos casos elegíveis (1034 ignorados:
+  fragmentos, scripting, SVG/MathML, template)
+- Novos testes unitários: `quirks_mode_table_and_implicit_head_at_eof` e
+  `ruby_frameset_select_and_selectedcontent`
+- 60 testes no workspace (58 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos
+
+## Próximos passos (2026-12-28)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Tree construction: atingir 100% no conjunto WPT (de 88%!)
+- Fragmentos, scripting, SVG/MathML e template nos casos ignorados do tree construction WPT
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket

@@ -10,14 +10,14 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
 | WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
-| Gecko: HTML/DOM (tokenizer WHATWG 100% em Data state; tree construction parcial) | ~25% |
+| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 686/686 elegíveis) | ~30% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
 | Gecko: JavaScript (`boa_engine` + bindings DOM, `<script>` inline) | ~4% |
 | Gecko: Rede / cache / cookies (HTTP HTTPS, cache, CookieJar) | ~8% |
 | Gecko: compositor / GPU / a11y | 0% (provisório via WebView2) |
-| **Total do Firefox completo** | **~19%** |
+| **Total do Firefox completo** | **~20%** |
 | **Browser utilizável hoje (com WebView2)** | **~45%** |
 
 ## O que já funciona
@@ -73,12 +73,14 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - `entities`: tabela oficial WHATWG (2231 entidades), correspondência mais
   longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
 - `tree`: construção de árvore HTML5 em arena (modos de inserção, *adoption
-  agency*, *foster parenting*, *active formatting elements*)
+  agency*, *foster parenting*, *active formatting elements*, quirks mode,
+  frameset-ok, ruby, select/`<selectedcontent>`) — **686/686 (100%)** nos casos
+  elegíveis dos testes `.dat` da WPT
 - `webext`: funções puras do host verificadas por `rust-anything` (404 casos +
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
 - `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
-- 58 testes no workspace (`cargo test --workspace`)
+- 60 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura

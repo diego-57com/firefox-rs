@@ -125,12 +125,16 @@ fn is_void(tag: &str) -> bool {
         tag,
         "area"
             | "base"
+            | "basefont"
+            | "bgsound"
             | "br"
             | "col"
+            | "command"
             | "embed"
             | "hr"
             | "img"
             | "input"
+            | "keygen"
             | "link"
             | "meta"
             | "param"
@@ -157,7 +161,8 @@ fn is_raw_text(tag: &str) -> bool {
 
 #[derive(Debug)]
 pub(crate) enum Token {
-    Doctype,
+    /// `true` quando é um `<!doctype html>` simples (modo sem quirks).
+    Doctype(bool),
     StartTag {
         name: String,
         attrs: Vec<(String, String)>,
@@ -170,16 +175,12 @@ pub(crate) enum Token {
     Comment(String),
 }
 
-fn is_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')
-}
-
 /// Remapeamento WHATWG de referências numéricas (0x80..=0x9F → Windows-1252).
 fn numeric_char_ref(cp: u32) -> char {
     const C1: [u32; 32] = [
         0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
         0x2039, 0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
-        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x018F,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
     ];
     let cp = match cp {
         0 => 0xFFFD,
@@ -511,40 +512,69 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 .map(|c| c.to_ascii_lowercase())
                 .eq("doctype".chars())
         {
+            let start = i + 2;
             while i < chars.len() && chars[i] != '>' {
                 i += 1;
             }
+            let raw: String = chars[start..i].iter().collect();
+            let html5 = raw
+                .trim()
+                .strip_prefix("doctype")
+                .or_else(|| {
+                    raw.trim()
+                        .get(..7)
+                        .filter(|p| p.eq_ignore_ascii_case("doctype"))
+                        .map(|_| raw.trim().get(7..).unwrap_or(""))
+                })
+                .is_some_and(|rest| rest.trim().eq_ignore_ascii_case("html"));
             if i < chars.len() {
                 i += 1;
             }
-            tokens.push(Token::Doctype);
+            tokens.push(Token::Doctype(html5));
             continue;
         }
 
         // Comentário bogus WHATWG (`<?...>`, `<!...>` mal formado).
         if starts_with_at(&chars, i, "<!") || starts_with_at(&chars, i, "<?") {
+            let is_pi = starts_with_at(&chars, i, "<?");
             let mut data = String::new();
-            i += if starts_with_at(&chars, i, "<!") {
-                2
-            } else {
-                1
-            };
+            i += if is_pi { 1 } else { 2 };
             while i < chars.len() && chars[i] != '>' {
                 data.push(chars[i]);
                 i += 1;
             }
             if i < chars.len() {
                 i += 1;
+                tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
+            } else if is_pi
+                && (data == "?" || data.chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic()))
+            {
+                // `<?nome` truncado no EOF: a spec descarta a instrução de
+                // processamento incompleta em vez de a tornar comentário.
+            } else {
+                tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
             }
-            tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
             continue;
         }
 
         let is_end = starts_with_at(&chars, i, "</");
+        if !is_end && !chars.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
+            // `<` seguido de algo que não inicia uma tag é texto literal.
+            tokens.push(Token::Text("<".to_string()));
+            i += 1;
+            continue;
+        }
         i += if is_end { 2 } else { 1 };
 
         let mut name = String::new();
-        while i < chars.len() && is_name_char(chars[i]) {
+        // Estado "tag name": tudo exceto espaço, `/` e `>` faz parte do nome
+        // (incluindo `<`, aspas e `\`).
+        while i < chars.len()
+            && !chars[i].is_whitespace()
+            && chars[i] != '/'
+            && chars[i] != '>'
+            && chars[i] != '\0'
+        {
             name.push(chars[i].to_ascii_lowercase());
             i += 1;
         }
@@ -610,13 +640,15 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
                 }
                 continue;
             }
+            // Estado "attribute name": aceita aspas, `<`, `\`, etc. (parse
+            // errors na spec, mas fazem parte do nome do atributo).
             let mut attr_name = String::new();
             while i < chars.len()
-                && is_name_char(chars[i])
                 && chars[i] != '='
                 && !chars[i].is_whitespace()
                 && chars[i] != '>'
                 && chars[i] != '/'
+                && chars[i] != '\0'
             {
                 attr_name.push(chars[i].to_ascii_lowercase());
                 i += 1;
@@ -770,5 +802,41 @@ mod tests {
             find(&doc, "a").unwrap().attr("href"),
             Some("?a=1&copy=2&notit¬")
         );
+    }
+
+    #[test]
+    fn quirks_mode_table_and_implicit_head_at_eof() {
+        // Sem doctype (quirks mode) a tabela não fecha o <p>.
+        let doc = parse("<p><table></table>");
+        let p = find(&doc, "p").unwrap();
+        assert!(find(p, "table").is_some());
+        // Com <!doctype html> (no-quirks) a tabela fecha o <p>.
+        let doc = parse("<!doctype html><p><table></table>");
+        let p = find(&doc, "p").unwrap();
+        assert!(find(p, "table").is_none());
+        // EOF antes do <head> cria <head> e <body> implícitos e irmãos.
+        let doc = parse("<html>");
+        let mut s = String::new();
+        doc.serialize(&mut s);
+        assert_eq!(s, "<head></head><body></body>");
+    }
+
+    #[test]
+    fn ruby_frameset_select_and_selectedcontent() {
+        // <rt> fecha <rt> mas não fecha <rtc> (spec atual de ruby).
+        let doc = parse("<ruby>a<rtc>b<rt>c</ruby>");
+        let rtc = find(&doc, "rtc").unwrap();
+        assert!(find(rtc, "rt").is_some());
+
+        // <frameset> substitui o <body> quando frameset-ok ainda está ativo.
+        let doc = parse("<input type=\"hidden\"><frameset></frameset>");
+        assert!(find(&doc, "body").is_none());
+        assert!(find(&doc, "frameset").is_some());
+
+        // <selectedcontent> espelha o conteúdo da opção selecionada.
+        let doc =
+            parse("<select><button><selectedcontent></button><option>X<option selected>Y</select>");
+        let sc = find(&doc, "selectedcontent").unwrap();
+        assert_eq!(sc.text_content(), "Y");
     }
 }

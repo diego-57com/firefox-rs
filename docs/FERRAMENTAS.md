@@ -60,7 +60,7 @@ Fluxo executado com a CLI oficial:
 
 | Necessidade | Recurso oficial | Aplicação em `gecko/` |
 |---|---|---|
-| HTML5 tokenizer/tree construction | `html5lib/html5lib-tests`, `servo/html5ever` | `parser.rs` (hoje parser próprio, 47,1% no tokenizer) |
+| HTML5 tokenizer/tree construction | `html5lib/html5lib-tests`, `servo/html5ever` | `parser.rs` (tokenizer próprio, 4214/4214 = 100%) + `tree.rs` (686/686 = 100% dos casos elegíveis) |
 | CSS parsing/cascata/seletores | `servo/cssaparser`, `servo/selectors`, **Stylo** (já usado dentro do Firefox real) | `style.rs` |
 | Layout/Frames | Servo layout, `euclid`, `taffy` (flexbox/grid) | `frame.rs`, `layout.rs` |
 | JavaScript | `boa_engine` (✅ já integrado), `deno_core`/V8, `rquickjs` | `js.rs` |
@@ -72,23 +72,23 @@ Fluxo executado com a CLI oficial:
 
 ## Confirmação: está 100% funcional? **Não.**
 
-Medições executadas nesta máquina (2026-12-24):
+Medições executadas nesta máquina (2026-12-28):
 
 | Verificação | Resultado |
 |---|---|
-| `cargo test --workspace` | ✅ 58/58 testes (55 unitários + 3 conformidade) |
+| `cargo test --workspace` | ✅ 60/60 testes (58 unitários + 2 conformidade) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 erros, 0 avisos |
 | `cargo fmt --all -- --check` | ✅ limpo |
 | `rust-anything doctor` | ✅ tudo o que é obrigatório está instalado |
 | `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ✅ **4214/4214 = 100,0%** em `Data state` incluindo `doubleEscaped` (36 casos fora desse âmbito) |
-| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ⚠️ **604/686 = 88,0%** dos casos elegíveis (comparação estrita; 1034 ignorados: fragmentos/scripting/SVG-MathML/template) |
+| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ✅ **686/686 = 100,0%** dos casos elegíveis (comparação estrita; 1034 ignorados: fragmentos/scripting/SVG-MathML/template) |
 | Renderização 100% Rust (`--render`) | ✅ PNG com fontes reais, tokens Proton e `<script>` executado por Boa |
 | Navegação real / sites complexos | ❌ ainda depende de WebView2 |
 | Compositor, GPU, a11y, input/hit-testing | ❌ 0% no motor próprio |
 | Grid, tabelas, `position`, CSS moderno | ❌ por implementar |
 | Motor JS completo + Web APIs (`fetch`, XMLHttpRequest, `localStorage`, `sessionStorage`, Canvas…) | ✅ alargada: `localStorage`/`sessionStorage`, `fetch` real com Promise, `XMLHttpRequest` básico, `console`/`setTimeout`/`Promise`, mutations DOM, eventos |
 
-Estimativa atual: **~19% do Firefox completo em Rust**, **~45% de browser
+Estimativa atual: **~20% do Firefox completo em Rust**, **~45% de browser
 utilizável hoje** com o WebView2 provisório. A meta 1:1 ainda está longe; o
 `rust-anything` fornece o método para medi-la com rigor unidade a unidade
 (`record` → `diff` → `gate`), em vez de estimativas manuais.
