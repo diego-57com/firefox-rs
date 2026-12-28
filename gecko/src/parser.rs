@@ -19,6 +19,12 @@ pub enum Node {
     },
     Text(String),
     Comment(String),
+    /// Instrução de processamento (`<?target data?>`), suportada pelo
+    /// parser WHATWG atual (`ProcessingInstruction` no DOM).
+    ProcessingInstruction {
+        target: String,
+        data: String,
+    },
 }
 
 #[allow(dead_code)]
@@ -59,7 +65,7 @@ impl Node {
                     child.collect_text(out);
                 }
             }
-            Node::Comment(_) => {}
+            Node::Comment(_) | Node::ProcessingInstruction { .. } => {}
         }
     }
 
@@ -103,6 +109,13 @@ impl Node {
                 out.push_str("<!--");
                 out.push_str(c);
                 out.push_str("-->");
+            }
+            Node::ProcessingInstruction { target, data } => {
+                out.push_str("<?");
+                out.push_str(target);
+                out.push(' ');
+                out.push_str(data);
+                out.push_str("?>");
             }
         }
     }
@@ -185,6 +198,10 @@ pub(crate) enum Token {
     },
     Text(String),
     Comment(String),
+    ProcessingInstruction {
+        target: String,
+        data: String,
+    },
 }
 
 const QUIRKS_PUBLIC_EXACT: [&str; 3] = [
@@ -589,6 +606,118 @@ fn consume_end_tag_attrs(chars: &[char], i: &mut usize) {
     }
 }
 
+/// Converte o buffer temporário (`?` + alvo) num comentário e continua no
+/// estado "bogus comment" a partir de `*pos` (reconsome o carácter atual).
+fn push_pi_comment(chars: &[char], pos: &mut usize, mut data: String, tokens: &mut Vec<Token>) {
+    while *pos < chars.len() && chars[*pos] != '>' {
+        let c = chars[*pos];
+        data.push(if c == '\0' { '\u{FFFD}' } else { c });
+        *pos += 1;
+    }
+    if *pos < chars.len() {
+        *pos += 1;
+    }
+    tokens.push(Token::Comment(data));
+}
+
+/// Estados "processing instruction open/target/after target/data/questionable"
+/// (WHATWG 13.2.5.72–76): `<?target data?>`.
+fn tokenize_pi(chars: &[char], i: &mut usize, tokens: &mut Vec<Token>) {
+    let mut pos = *i + 2;
+    let mut target = String::new();
+    // Estado "processing instruction open".
+    match chars.get(pos) {
+        None => {
+            *i = chars.len();
+            return;
+        }
+        Some('_') => {
+            target.push('_');
+            pos += 1;
+        }
+        Some(c) if c.is_ascii_alphabetic() => {
+            target.push(*c);
+            pos += 1;
+        }
+        Some(_) => {
+            // Carácter inicial inválido: comentário bogus com "?" + resto.
+            push_pi_comment(chars, &mut pos, "?".to_string(), tokens);
+            *i = pos;
+            return;
+        }
+    }
+    // Estado "processing instruction target".
+    loop {
+        match chars.get(pos) {
+            None => {
+                *i = chars.len();
+                return;
+            }
+            Some(&c) if is_ascii_whitespace(c) || c == '?' || c == '>' => {
+                if target.eq_ignore_ascii_case("xml")
+                    || target.eq_ignore_ascii_case("xml-stylesheet")
+                {
+                    // Alvo reservado: vira comentário bogus.
+                    push_pi_comment(chars, &mut pos, format!("?{target}"), tokens);
+                    *i = pos;
+                    return;
+                }
+                break;
+            }
+            Some(&c) if c.is_ascii_alphanumeric() || c == '-' || c == '_' => {
+                target.push(c);
+                pos += 1;
+            }
+            Some(_) => {
+                push_pi_comment(chars, &mut pos, format!("?{target}"), tokens);
+                *i = pos;
+                return;
+            }
+        }
+    }
+    // Estado "after processing instruction target": espaços são ignorados.
+    while pos < chars.len() && is_ascii_whitespace(chars[pos]) {
+        pos += 1;
+    }
+    // Estados "processing instruction data" e "questionable".
+    let mut data = String::new();
+    loop {
+        match chars.get(pos) {
+            None => {
+                // EOF: a instrução incompleta não é emitida.
+                *i = chars.len();
+                return;
+            }
+            Some('?') => match chars.get(pos + 1) {
+                Some('>') => {
+                    pos += 2;
+                    tokens.push(Token::ProcessingInstruction { target, data });
+                    *i = pos;
+                    return;
+                }
+                None => {
+                    *i = chars.len();
+                    return;
+                }
+                Some(_) => {
+                    data.push('?');
+                    pos += 1;
+                }
+            },
+            Some('>') => {
+                pos += 1;
+                tokens.push(Token::ProcessingInstruction { target, data });
+                *i = pos;
+                return;
+            }
+            Some(&c) => {
+                data.push(c);
+                pos += 1;
+            }
+        }
+    }
+}
+
 pub(crate) fn tokenize(input: &str) -> Vec<Token> {
     let chars: Vec<char> = input.chars().collect();
     let mut tokens = Vec::new();
@@ -712,26 +841,25 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
 
-        // Comentário bogus WHATWG (`<?...>`, `<!...>` mal formado).
-        if starts_with_at(&chars, i, "<!") || starts_with_at(&chars, i, "<?") {
-            let is_pi = starts_with_at(&chars, i, "<?");
+        // Comentário bogus WHATWG (`<!...>` mal formado).
+        if starts_with_at(&chars, i, "<!") {
+            i += 2;
             let mut data = String::new();
-            i += if is_pi { 1 } else { 2 };
             while i < chars.len() && chars[i] != '>' {
-                data.push(chars[i]);
+                let c = chars[i];
+                data.push(if c == '\0' { '\u{FFFD}' } else { c });
                 i += 1;
             }
             if i < chars.len() {
                 i += 1;
-                tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
-            } else if is_pi
-                && (data == "?" || data.chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic()))
-            {
-                // `<?nome` truncado no EOF: a spec descarta a instrução de
-                // processamento incompleta em vez de a tornar comentário.
-            } else {
-                tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
             }
+            tokens.push(Token::Comment(data));
+            continue;
+        }
+
+        // Instrução de processamento (`<?target data?>`).
+        if starts_with_at(&chars, i, "<?") {
+            tokenize_pi(&chars, &mut i, &mut tokens);
             continue;
         }
 
@@ -1111,5 +1239,80 @@ mod tests {
         // Em <frameset> só os espaços ASCII do texto são inseridos.
         let doc = parse("<!DOCTYPE html><frameset> te st");
         assert_eq!(find(&doc, "frameset").unwrap().text_content(), "  ");
+    }
+
+    #[test]
+    fn processing_instructions_targets_data_and_fallbacks() {
+        fn collect_pi(n: &Node, out: &mut Vec<(String, String)>) {
+            match n {
+                Node::ProcessingInstruction { target, data } => {
+                    out.push((target.clone(), data.clone()));
+                }
+                Node::Document(_) | Node::Element { .. } => {
+                    for c in n.children() {
+                        collect_pi(c, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn pi(html: &str) -> Vec<(String, String)> {
+            let doc = parse(html);
+            let mut out = Vec::new();
+            collect_pi(&doc, &mut out);
+            out
+        }
+        assert_eq!(
+            pi("<body><?something>"),
+            vec![("something".to_string(), String::new())]
+        );
+        assert_eq!(
+            pi("<body><?something good>"),
+            vec![("something".to_string(), "good".to_string())]
+        );
+        // Espaços depois do alvo são ignorados; `?` seguido de não-`>` fica nos dados.
+        assert_eq!(
+            pi("<body><?hey   there?>"),
+            vec![("hey".to_string(), "there".to_string())]
+        );
+        assert_eq!(
+            pi("<body><?something ? >"),
+            vec![("something".to_string(), "? ".to_string())]
+        );
+        assert_eq!(
+            pi("<body><?hey\nthere=1?>"),
+            vec![("hey".to_string(), "there=1".to_string())]
+        );
+        // EOF a meio da instrução: o token é descartado.
+        assert!(pi("<body><?start data").is_empty());
+        // Alvos reservados (xml/xml-stylesheet) e inválidos viram comentários bogus.
+        assert_eq!(
+            find(&parse("<body><?xml>"), "body").unwrap().children(),
+            &[Node::Comment("?xml".to_string())]
+        );
+        assert_eq!(
+            find(&parse("<body><?xml-stylesheet?>"), "body")
+                .unwrap()
+                .children(),
+            &[Node::Comment("?xml-stylesheet?".to_string())]
+        );
+        assert_eq!(
+            find(&parse("<body><?1st-place>"), "body")
+                .unwrap()
+                .children(),
+            &[Node::Comment("?1st-place".to_string())]
+        );
+        // Em tabela a PI não é foster-parented; dentro de <script> é texto raw.
+        let doc = parse("<table><?pi></table>");
+        let table = find(&doc, "table").unwrap();
+        assert!(
+            matches!(table.children(), [Node::ProcessingInstruction { target, data }] if target == "pi" && data.is_empty())
+        );
+        assert_eq!(
+            find(&parse("<script><?pi></script>"), "script")
+                .unwrap()
+                .text_content(),
+            "<?pi>"
+        );
     }
 }

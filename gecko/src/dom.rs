@@ -15,6 +15,10 @@ pub enum NodeKind {
     },
     Text(String),
     Comment(String),
+    ProcessingInstruction {
+        target: String,
+        data: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +62,10 @@ impl Dom {
             },
             ParsedNode::Text(t) => NodeKind::Text(t.clone()),
             ParsedNode::Comment(c) => NodeKind::Comment(c.clone()),
+            ParsedNode::ProcessingInstruction { target, data } => NodeKind::ProcessingInstruction {
+                target: target.clone(),
+                data: data.clone(),
+            },
         };
         let id = self.nodes.len();
         self.nodes.push(kind);

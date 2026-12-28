@@ -40,6 +40,10 @@ enum Kind {
     },
     Text(String),
     Comment(String),
+    ProcessingInstruction {
+        target: String,
+        data: String,
+    },
 }
 
 struct ANode {
@@ -130,6 +134,10 @@ impl Arena {
             },
             Kind::Text(t) => Kind::Text(t.clone()),
             Kind::Comment(c) => Kind::Comment(c.clone()),
+            Kind::ProcessingInstruction { target, data } => Kind::ProcessingInstruction {
+                target: target.clone(),
+                data: data.clone(),
+            },
             Kind::Document => return id,
         };
         let new_id = self.make(kind);
@@ -161,6 +169,10 @@ impl Arena {
             },
             Kind::Text(t) => Node::Text(t.clone()),
             Kind::Comment(c) => Node::Comment(c.clone()),
+            Kind::ProcessingInstruction { target, data } => Node::ProcessingInstruction {
+                target: target.clone(),
+                data: data.clone(),
+            },
         }
     }
 }
@@ -396,6 +408,21 @@ impl Builder {
 
     fn insert_comment(&mut self, data: &str) {
         let id = self.arena.make(Kind::Comment(data.to_string()));
+        if matches!(self.mode, Mode::Initial | Mode::BeforeHtml) {
+            self.arena.attach(0, None, id);
+        } else {
+            let (parent, before) = self.appropriate_place();
+            self.arena.attach(parent, before, id);
+        }
+    }
+
+    /// Insere uma instrução de processamento no nó atual (ou no `Document`,
+    /// nos modos `initial`/`before html`).
+    fn insert_pi(&mut self, target: &str, data: &str) {
+        let id = self.arena.make(Kind::ProcessingInstruction {
+            target: target.to_string(),
+            data: data.to_string(),
+        });
         if matches!(self.mode, Mode::Initial | Mode::BeforeHtml) {
             self.arena.attach(0, None, id);
         } else {
@@ -733,6 +760,7 @@ impl Builder {
                 self.reprocess(Token::Text(rest.to_string()));
             }
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
@@ -807,6 +835,7 @@ impl Builder {
                 self.reprocess(Token::Text(rest.to_string()));
             }
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
@@ -876,6 +905,7 @@ impl Builder {
             }
             Token::Text(t) => self.insert_text(&t),
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "caption" => {
@@ -1035,6 +1065,7 @@ impl Builder {
     fn process_in_column_group(&mut self, token: Token) {
         match token {
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
@@ -1731,6 +1762,7 @@ impl Builder {
                 self.insert_text(&text);
             }
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
         }
     }
@@ -1745,6 +1777,7 @@ impl Builder {
                 }
             }
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
@@ -1782,6 +1815,7 @@ impl Builder {
                 }
             }
             Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
             Token::StartTag { name, attrs, .. } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
@@ -1807,6 +1841,12 @@ impl Builder {
         match token {
             Token::Comment(c) => {
                 let id = self.arena.make(Kind::Comment(c));
+                self.arena.attach(0, None, id);
+            }
+            Token::ProcessingInstruction { target, data } => {
+                let id = self
+                    .arena
+                    .make(Kind::ProcessingInstruction { target, data });
                 self.arena.attach(0, None, id);
             }
             Token::Doctype(_) => {}
@@ -1907,6 +1947,7 @@ impl Builder {
             Mode::Initial => match token {
                 Token::Text(t) if t.chars().all(is_ascii_whitespace) => {}
                 Token::Comment(c) => self.insert_comment(&c),
+                Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
                 Token::Doctype(mode) => {
                     self.quirks = mode == DoctypeMode::Quirks;
                 }
@@ -1918,6 +1959,7 @@ impl Builder {
             Mode::BeforeHtml => match token {
                 Token::Doctype(_) => {}
                 Token::Comment(c) => self.insert_comment(&c),
+                Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
                 Token::Text(t) if t.chars().all(is_ascii_whitespace) => {}
                 Token::StartTag { name, attrs, .. } if name == "html" => {
                     if let Kind::Element {
@@ -1948,6 +1990,7 @@ impl Builder {
                     self.reprocess(Token::Text(rest.to_string()));
                 }
                 Token::Comment(c) => self.insert_comment(&c),
+                Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
                 Token::Doctype(_) => {}
                 Token::StartTag { name, attrs, .. } if name == "html" => {
                     let html = self.open[0];
@@ -1993,6 +2036,7 @@ impl Builder {
                     self.mode = self.original_mode;
                 }
                 Token::Comment(c) => self.insert_comment(&c),
+                Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
                 Token::Doctype(_) => {}
             },
             Mode::InTable => self.process_in_table(token),
@@ -2008,6 +2052,14 @@ impl Builder {
                 Token::Comment(c) => {
                     let root = self.open[0];
                     let id = self.arena.make(Kind::Comment(c));
+                    self.arena.attach(root, None, id);
+                }
+                Token::ProcessingInstruction { target, data } => {
+                    // A spec insere a PI diretamente no elemento <html>.
+                    let root = self.open[0];
+                    let id = self
+                        .arena
+                        .make(Kind::ProcessingInstruction { target, data });
                     self.arena.attach(root, None, id);
                 }
                 Token::Text(t) if t.chars().all(is_ascii_whitespace) => {

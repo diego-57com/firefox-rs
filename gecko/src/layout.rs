@@ -292,7 +292,7 @@ fn layout_node<'a>(
                 children: boxes,
             })
         }
-        Node::Comment(_) => None,
+        Node::Comment(_) | Node::ProcessingInstruction { .. } => None,
         Node::Text(text) => {
             if text.trim().is_empty() {
                 return None;

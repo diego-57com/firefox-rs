@@ -4,10 +4,11 @@
 //! Os `.dat` são lidos de `<suite>/tree-construction` (ou `HTML5LIB_TREE`).
 //! Cada teste tem `#data` (input) e `#document` (dump esperado). Casos com
 //! `#document-fragment`, `#script-on`/`#script-off` ou dumps com
-//! construtores não suportados (SVG/MathML, PI, template, `content`,
+//! construtores não suportados (SVG/MathML, template, `content`,
 //! atributos com designador de namespace) são ignorados. Nós ao nível do
-//! documento (DOCTYPE, comentários, PI) não entram na serialização porque
-//! `Document` contém apenas os filhos elemento de `<html>`.
+//! documento (DOCTYPE, comentários, PI) e filhos não-elemento de `<html>`
+//! não entram na serialização porque `Document` contém apenas os filhos
+//! elemento de `<html>`.
 //! O dump é convertido em HTML e comparam-se as árvores produzidas por
 //! `gecko::parser::parse` para `input` e para o HTML esperado (mesmo
 //! método do harness de tokenizer).
@@ -59,6 +60,7 @@ enum Child {
     El(El),
     Text(String),
     Comment(String),
+    Pi { target: String, data: String },
 }
 
 fn is_void(tag: &str) -> bool {
@@ -120,6 +122,13 @@ impl Child {
                 s.push_str("<!--");
                 s.push_str(c);
                 s.push_str("-->");
+            }
+            Child::Pi { target, data } => {
+                s.push_str("<?");
+                s.push_str(target);
+                s.push(' ');
+                s.push_str(data);
+                s.push_str("?>");
             }
         }
     }
@@ -192,6 +201,17 @@ fn parse_comment_line(content: &str) -> Option<String> {
     Some(content["<!--".len()..content.len() - "-->".len()].to_string())
 }
 
+/// Lê uma instrução de processamento do dump: `<?target data?>` (a spec
+/// serializa sempre com um espaço entre o alvo e os dados, mesmo vazios).
+fn parse_pi_line(content: &str) -> Option<(String, String)> {
+    let inner = content.strip_prefix("<?")?.strip_suffix("?>")?;
+    let (target, data) = inner.split_once(' ')?;
+    if target.is_empty() {
+        return None;
+    }
+    Some((target.to_string(), data.to_string()))
+}
+
 /// Parseia um elemento na linha `lines[*i]` (profundidade `depth`) e consome
 /// os filhos/attrs seguintes (mesma profundidade + 1).
 fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El> {
@@ -217,6 +237,11 @@ fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El>
         }
         if d2 != depth + 1 {
             return None;
+        }
+        if let Some((target, data)) = parse_pi_line(&content2) {
+            *i += 1;
+            el.children.push(Child::Pi { target, data });
+            continue;
         }
         let is_element = parse_element_line(&content2).is_some();
         if is_element {
@@ -278,47 +303,67 @@ struct Case {
     expected: Option<String>,
 }
 
+/// Junta linhas de continuação do dump (texto, comentários e PI com quebras
+/// de linha) à última linha iniciada por `| `.
+fn join_dump_continuations(lines: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in lines {
+        if l.starts_with("| ") || out.is_empty() {
+            out.push(l.clone());
+        } else if let Some(last) = out.last_mut() {
+            last.push('\n');
+            last.push_str(l);
+        }
+    }
+    out
+}
+
 fn parse_dat(content: &str) -> Vec<Case> {
+    // Divisão por '\n' (sem `.lines()`) para preservar CR dentro dos dados e
+    // do dump; o formato `.dat` só usa LF como separador de linhas.
+    let lines: Vec<&str> = content.split('\n').collect();
+    // Um teste começa numa linha `#data` ou `#description` (um `#data` só
+    // aparece no início de um teste; pode haver linhas em branco nos dados).
+    let mut starts: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| **l == "#data" || l.starts_with("#description"))
+        .map(|(k, _)| k)
+        .collect();
+    starts.push(lines.len());
     let mut cases = Vec::new();
-    for chunk in content.split("\n\n") {
-        let chunk = chunk.trim_end_matches('\n');
-        if chunk.trim().is_empty() {
+    for pair in starts.windows(2) {
+        let block = &lines[pair[0]..pair[1]];
+        let Some(data_idx) = block.iter().position(|l| *l == "#data") else {
             continue;
-        }
-        let lines: Vec<&str> = chunk.lines().collect();
-        if !lines.iter().any(|l| l.starts_with("#data")) {
+        };
+        let Some(errors_rel) = block[data_idx + 1..].iter().position(|l| *l == "#errors") else {
             continue;
-        }
-        if lines.iter().any(|l| l.starts_with("#document-fragment"))
-            || lines.iter().any(|l| l.starts_with("#script-on"))
-            || lines.iter().any(|l| l.starts_with("#script-off"))
+        };
+        let errors_idx = data_idx + 1 + errors_rel;
+        let input = block[data_idx + 1..errors_idx].join("\n");
+        if block
+            .iter()
+            .any(|l| matches!(*l, "#document-fragment" | "#script-on" | "#script-off"))
         {
             continue; // features não suportadas
         }
-        let data_idx = match lines.iter().position(|l| l.starts_with("#data")) {
-            Some(i) => i,
-            None => continue,
+        let Some(doc_rel) = block[errors_idx + 1..]
+            .iter()
+            .position(|l| *l == "#document")
+        else {
+            continue;
         };
-        let mut input_lines: Vec<&str> = Vec::new();
-        for l in &lines[data_idx + 1..] {
-            if l.starts_with('#') {
-                break;
-            }
-            input_lines.push(l);
+        let doc_idx = errors_idx + 1 + doc_rel;
+        let mut end = block.len();
+        while end > doc_idx + 1 && block[end - 1].is_empty() {
+            end -= 1;
         }
-        let input = input_lines.join("\n");
-        let doc_idx = match lines.iter().position(|l| l.starts_with("#document")) {
-            Some(i) => i,
-            None => continue,
-        };
-        let mut dump_lines: Vec<String> = Vec::new();
-        for l in &lines[doc_idx + 1..] {
-            if l.starts_with('|') {
-                dump_lines.push(l.to_string());
-            } else {
-                break;
-            }
-        }
+        let raw_dump: Vec<String> = block[doc_idx + 1..end]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let dump_lines = join_dump_continuations(&raw_dump);
         let expected = dump_to_expected(&dump_lines);
         cases.push(Case { input, expected });
     }

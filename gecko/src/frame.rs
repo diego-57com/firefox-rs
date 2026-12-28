@@ -241,6 +241,10 @@ impl FrameTree {
                 self.frames[id].name = "#comment".into();
                 return id;
             }
+            NodeKind::ProcessingInstruction { .. } => {
+                self.frames[id].name = "#processing-instruction".into();
+                return id;
+            }
             NodeKind::Text(text) => {
                 let tstyle = text_style_of(parent_style);
                 let font = font_of(parent_style, parent_font);

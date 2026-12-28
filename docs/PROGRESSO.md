@@ -317,10 +317,46 @@
 - 61 testes no workspace (59 unitários + 2 conformidade), `clippy -D warnings`
   e `fmt` limpos
 
+## 2026-12-28 — Instruções de processamento `<?target data?>` (1386/1386) ✅
+
+- `gecko/src/parser.rs`: suporte completo a instruções de processamento
+  (`<?target data?>`): novos estados do tokenizer (`processing instruction
+  open/target/after target/data/questionable`), `Token::ProcessingInstruction`
+  e `Node::ProcessingInstruction` (serializado como `<?target data?>`, com
+  espaço mesmo sem dados)
+  - alvos `xml`/`xml-stylesheet` (insensíveis a maiúsculas) e sintaxe inválida
+    (primeiro carácter fora de letra/`_`, carácter inválido no alvo) viram
+    comentário *bogus* com prefixo `?`; NUL em comentário *bogus* → U+FFFD
+  - espaços depois do alvo são ignorados; `?` seguido de não-`>` fica nos dados
+  - EOF a meio da instrução descarta o token (sem comentário)
+  - dentro de `<script>`/`<style>`/`<textarea>`/`<title>` continua texto raw
+- `gecko/src/tree.rs`: `Kind::ProcessingInstruction` e `insert_pi` em todos os
+  modos de inserção — `Document` em *initial*/*before html*/*after after
+  frameset*, `<html>` em *after body*/*after after body*, restantes via
+  *appropriate place* (em tabela a PI fica dentro de `<table>`, sem *foster
+  parenting*)
+- `gecko/src/dom.rs`, `frame.rs`, `layout.rs`: `NodeKind::ProcessingInstruction`,
+  frame `#processing-instruction` sem caixa de layout
+- `gecko/tests/html5lib_tree_construction.rs`:
+  - aceita linhas `<?target data?>` no dump e no HTML esperado
+  - parser `.dat` reescrito: os testes passam a ser delimitados por linhas
+    `#data`/`#description` (linhas em branco dentro dos dados, ex.:
+    `<pre>\n\nfoo`, deixam de partir o teste), preserva CR dentro dos dados e
+    do dump, e junta linhas de continuação do dump (texto/comentários/PI com
+    quebras de linha) à última linha `| `
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **1278 → 1386 (+108)** casos elegíveis, todos a passar (**100,0%**);
+  339 ignorados (124 template/`content`, 212 SVG-MathML/atributos com namespace,
+  3 atributos com `<` no nome); `processing-instructions.dat` 121/121 elegíveis,
+  `tests1.dat` 112/112, `plain-text-unsafe.dat` 22/22
+- Novo teste unitário: `processing_instructions_targets_data_and_fallbacks`
+- 62 testes no workspace (60 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos; 248 casos de fragmento/scripting fora do total (206 + 42)
+
 ## Próximos passos (2026-12-28)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Tree construction: fragmentos (`#document-fragment`), template, PI, SVG/MathML
+- Tree construction: fragmentos (`#document-fragment`), template, SVG/MathML
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket
