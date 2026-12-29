@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::parser::Node as ParsedNode;
+use crate::parser::{Namespace, Node as ParsedNode};
 
 pub type NodeId = usize;
 
@@ -12,6 +12,7 @@ pub enum NodeKind {
     Element {
         tag: String,
         attrs: HashMap<String, String>,
+        ns: Namespace,
     },
     Text(String),
     Comment(String),
@@ -56,9 +57,10 @@ impl Dom {
     fn build(&mut self, node: &ParsedNode, parent: Option<NodeId>) -> NodeId {
         let kind = match node {
             ParsedNode::Document(_) => NodeKind::Document,
-            ParsedNode::Element { tag, attrs, .. } => NodeKind::Element {
+            ParsedNode::Element { tag, attrs, ns, .. } => NodeKind::Element {
                 tag: tag.clone(),
                 attrs: attrs.clone(),
+                ns: *ns,
             },
             ParsedNode::Text(t) => NodeKind::Text(t.clone()),
             ParsedNode::Comment(c) => NodeKind::Comment(c.clone()),
@@ -136,6 +138,7 @@ impl Dom {
         self.nodes.push(NodeKind::Element {
             tag: tag.to_ascii_lowercase(),
             attrs: HashMap::new(),
+            ns: Namespace::Html,
         });
         self.parent.push(None);
         self.children.push(Vec::new());
@@ -185,6 +188,7 @@ impl Dom {
         self.nodes.push(NodeKind::Element {
             tag: tag.to_string(),
             attrs: Default::default(),
+            ns: Namespace::Html,
         });
         self.parent.push(Some(parent));
         self.children.push(Vec::new());
@@ -279,7 +283,7 @@ impl Dom {
     }
 
     fn matches_simple(&self, id: NodeId, sel: &str) -> bool {
-        let Some(NodeKind::Element { tag, attrs }) = self.nodes.get(id) else {
+        let Some(NodeKind::Element { tag, attrs, .. }) = self.nodes.get(id) else {
             return false;
         };
         if let Some(cls) = sel.strip_prefix('.') {

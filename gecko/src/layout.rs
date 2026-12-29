@@ -333,6 +333,7 @@ fn layout_node<'a>(
             tag,
             attrs,
             children,
+            ..
         } => {
             let mut chain = ctx.chain.clone();
             chain.push(Element { tag, attrs });

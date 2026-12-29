@@ -60,7 +60,7 @@ Fluxo executado com a CLI oficial:
 
 | Necessidade | Recurso oficial | Aplicação em `gecko/` |
 |---|---|---|
-| HTML5 tokenizer/tree construction | `html5lib/html5lib-tests`, `servo/html5ever` | `parser.rs` (tokenizer próprio, 4214/4214 = 100%) + `tree.rs` (1386/1386 = 100% dos casos elegíveis) |
+| HTML5 tokenizer/tree construction | `html5lib/html5lib-tests`, `servo/html5ever` | `parser.rs` (tokenizer próprio, 4214/4214 = 100%) + `tree.rs` (1601/1601 = 100% dos casos elegíveis, incluindo SVG/MathML e atributos com namespace) |
 | CSS parsing/cascata/seletores | `servo/cssaparser`, `servo/selectors`, **Stylo** (já usado dentro do Firefox real) | `style.rs` |
 | Layout/Frames | Servo layout, `euclid`, `taffy` (flexbox/grid) | `frame.rs`, `layout.rs` |
 | JavaScript | `boa_engine` (✅ já integrado), `deno_core`/V8, `rquickjs` | `js.rs` |
@@ -72,16 +72,16 @@ Fluxo executado com a CLI oficial:
 
 ## Confirmação: está 100% funcional? **Não.**
 
-Medições executadas nesta máquina (2026-12-28):
+Medições executadas nesta máquina (2026-12-29):
 
 | Verificação | Resultado |
 |---|---|
-| `cargo test --workspace` | ✅ 62/62 testes (60 unitários + 2 conformidade) |
+| `cargo test --workspace` | ✅ 63/63 testes (61 unitários + 2 conformidade) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 erros, 0 avisos |
 | `cargo fmt --all -- --check` | ✅ limpo |
 | `rust-anything doctor` | ✅ tudo o que é obrigatório está instalado |
 | `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ✅ **4214/4214 = 100,0%** em `Data state` incluindo `doubleEscaped` (36 casos fora desse âmbito) |
-| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ✅ **1386/1386 = 100,0%** dos casos elegíveis (comparação estrita; 339 ignorados: 124 template/`content`, 212 SVG-MathML/atributos com namespace, 3 atributos com `<` no nome não suportados pelo harness; 248 casos de fragmento/scripting fora do total) |
+| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ✅ **1601/1601 = 100,0%** dos casos elegíveis (comparação estrita; 124 ignorados, todos template/`content`; 248 casos de fragmento/scripting fora do total) |
 | Renderização 100% Rust (`--render`) | ✅ PNG com fontes reais, tokens Proton e `<script>` executado por Boa |
 | Navegação real / sites complexos | ❌ ainda depende de WebView2 |
 | Compositor, GPU, a11y, input/hit-testing | ❌ 0% no motor próprio |

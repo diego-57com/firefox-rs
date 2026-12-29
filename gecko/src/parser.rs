@@ -5,9 +5,18 @@
 //! elementos void, fecho implícito de tags, texto raw (`script`/`style`/`title`)
 //! e criação implícita de `html`/`head`/`body`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::entities;
+
+/// Namespace de um elemento DOM (HTML, SVG ou MathML).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Namespace {
+    #[default]
+    Html,
+    Svg,
+    MathMl,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {
@@ -15,6 +24,7 @@ pub enum Node {
     Element {
         tag: String,
         attrs: HashMap<String, String>,
+        ns: Namespace,
         children: Vec<Node>,
     },
     Text(String),
@@ -80,6 +90,7 @@ impl Node {
             Node::Element {
                 tag,
                 attrs,
+                ns,
                 children,
             } => {
                 out.push('<');
@@ -94,7 +105,7 @@ impl Node {
                     out.push('"');
                 }
                 out.push('>');
-                if is_void(tag) {
+                if *ns == Namespace::Html && is_void(tag) {
                     return;
                 }
                 for child in children {
@@ -157,21 +168,6 @@ fn is_void(tag: &str) -> bool {
     )
 }
 
-fn is_raw_text(tag: &str) -> bool {
-    matches!(
-        tag,
-        "script"
-            | "style"
-            | "title"
-            | "textarea"
-            | "xmp"
-            | "noembed"
-            | "plaintext"
-            | "iframe"
-            | "noframes"
-    )
-}
-
 /// Modo de quirks decidido por um DOCTYPE (spec WHATWG, inserção inicial).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DoctypeMode {
@@ -202,6 +198,18 @@ pub(crate) enum Token {
         target: String,
         data: String,
     },
+}
+
+/// Estado do tokenizer controlado pelo tree builder (RCDATA/RAWTEXT/script/
+/// PLAINTEXT). O tokenizer regressa automaticamente a Data ao reconhecer o
+/// end tag correspondente (ou no fim do input).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TokenizerState {
+    Data,
+    Rcdata(String),
+    Rawtext(String),
+    Script,
+    Plaintext,
 }
 
 const QUIRKS_PUBLIC_EXACT: [&str; 3] = [
@@ -718,325 +726,383 @@ fn tokenize_pi(chars: &[char], i: &mut usize, tokens: &mut Vec<Token>) {
     }
 }
 
-pub(crate) fn tokenize(input: &str) -> Vec<Token> {
-    let chars: Vec<char> = input.chars().collect();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    let mut raw_tag: Option<String> = None;
+/// Tokenizer incremental (um token por chamada, com fila interna para os
+/// estados que emitem mais do que um token de uma vez, como `script`).
+/// O tree builder controla as mudanças para RCDATA/RAWTEXT/Script/PLAINTEXT
+/// e informa se `<![CDATA[` é permitido (nó corrente ajustado fora de HTML).
+pub(crate) struct Tokenizer {
+    chars: Vec<char>,
+    pos: usize,
+    state: TokenizerState,
+    queue: VecDeque<Token>,
+}
 
-    while i < chars.len() {
-        // Texto raw: tudo até `</tag` é texto literal.
-        if let Some(tag) = &raw_tag {
-            let tag = tag.clone();
-            if tag == "script" {
-                raw_tag = None;
-                tokenize_script(&chars, &mut i, &mut tokens);
-                continue;
+impl Tokenizer {
+    pub(crate) fn new(input: &str) -> Self {
+        Self {
+            chars: input.chars().collect(),
+            pos: 0,
+            state: TokenizerState::Data,
+            queue: VecDeque::new(),
+        }
+    }
+
+    pub(crate) fn switch_to(&mut self, state: TokenizerState) {
+        self.state = state;
+    }
+
+    pub(crate) fn next_token(&mut self, cdata_allowed: bool) -> Option<Token> {
+        if let Some(token) = self.queue.pop_front() {
+            return Some(token);
+        }
+        match self.state {
+            TokenizerState::Data => self.next_data_token(cdata_allowed),
+            _ => self.next_raw_token(),
+        }
+    }
+
+    fn next_raw_token(&mut self) -> Option<Token> {
+        if self.pos >= self.chars.len() {
+            return None;
+        }
+        let state = std::mem::replace(&mut self.state, TokenizerState::Data);
+        match state {
+            TokenizerState::Data => unreachable!(),
+            TokenizerState::Plaintext => {
+                let rest: String = self.chars[self.pos..].iter().collect();
+                self.pos = self.chars.len();
+                Some(Token::Text(rest.replace('\0', "\u{FFFD}")))
             }
-            if tag == "plaintext" {
-                raw_tag = None;
-                let rest: String = chars[i..].iter().collect();
-                tokens.push(Token::Text(rest.replace('\0', "\u{FFFD}")));
-                i = chars.len();
-                continue;
+            TokenizerState::Script => {
+                let mut tokens = Vec::new();
+                tokenize_script(&self.chars, &mut self.pos, &mut tokens);
+                let mut iter = tokens.into_iter();
+                let first = iter.next();
+                self.queue.extend(iter);
+                first
             }
-            if raw_close_at(&chars, i, &tag) {
-                raw_tag = None;
-                continue;
+            TokenizerState::Rcdata(tag) => self.read_raw_text(&tag, true),
+            TokenizerState::Rawtext(tag) => self.read_raw_text(&tag, false),
+        }
+    }
+
+    fn read_raw_text(&mut self, tag: &str, rcdata: bool) -> Option<Token> {
+        let mut text = String::new();
+        while self.pos < self.chars.len() && !raw_close_at(&self.chars, self.pos, tag) {
+            text.push(self.chars[self.pos]);
+            self.pos += 1;
+        }
+        if text.is_empty() {
+            // O end tag (ou EOF) começa imediatamente: tokenizar em Data.
+            return self.next_data_token(false);
+        }
+        let text = text.replace('\0', "\u{FFFD}");
+        let text = if rcdata {
+            decode_entities(&text, false)
+        } else {
+            text
+        };
+        Some(Token::Text(text))
+    }
+
+    fn next_data_token(&mut self, cdata_allowed: bool) -> Option<Token> {
+        let chars = &self.chars;
+        let mut i = self.pos;
+        let token = 'outer: loop {
+            if i >= chars.len() {
+                break None;
             }
-            let mut text = String::new();
-            while i < chars.len() && !raw_close_at(&chars, i, &tag) {
-                text.push(chars[i]);
-                i += 1;
+            if chars[i] != '<' {
+                let mut text = String::new();
+                while i < chars.len() && chars[i] != '<' {
+                    text.push(chars[i]);
+                    i += 1;
+                }
+                break Some(Token::Text(decode_entities(&text, false)));
             }
-            if !text.is_empty() {
-                let text = text.replace('\0', "\u{FFFD}");
-                let text = if matches!(tag.as_str(), "title" | "textarea") {
-                    decode_entities(&text, false)
+
+            if starts_with_at(chars, i, "<!--") {
+                i += 4;
+                // Abrupt-closing-of-empty-comment: `<!-->` e `<!--->`.
+                if i < chars.len() && chars[i] == '>' {
+                    i += 1;
+                    break Some(Token::Comment(String::new()));
+                }
+                if i + 1 < chars.len() && chars[i] == '-' && chars[i + 1] == '>' {
+                    i += 2;
+                    break Some(Token::Comment(String::new()));
+                }
+                let mut comment = String::new();
+                loop {
+                    if starts_with_at(chars, i, "-->") || starts_with_at(chars, i, "--!>") {
+                        break;
+                    }
+                    if i >= chars.len() {
+                        break;
+                    }
+                    comment.push(chars[i]);
+                    i += 1;
+                }
+                let skip = if starts_with_at(chars, i, "--!>") {
+                    4
                 } else {
-                    text
+                    3
                 };
-                tokens.push(Token::Text(text));
+                i = (i + skip).min(chars.len());
+                break Some(Token::Comment(comment.replace('\0', "\u{FFFD}")));
             }
-            continue;
-        }
 
-        if chars[i] != '<' {
-            let mut text = String::new();
-            while i < chars.len() && chars[i] != '<' {
-                text.push(chars[i]);
-                i += 1;
+            if starts_with_at(chars, i, "<![CDATA[") {
+                if cdata_allowed {
+                    i += 9;
+                    let start = i;
+                    let mut end = chars.len();
+                    let mut k = start;
+                    while k + 2 < chars.len() {
+                        if chars[k] == ']' && chars[k + 1] == ']' && chars[k + 2] == '>' {
+                            end = k;
+                            i = k + 3;
+                            break;
+                        }
+                        k += 1;
+                    }
+                    if end == chars.len() {
+                        i = chars.len();
+                    }
+                    if end > start {
+                        let text: String = chars[start..end].iter().collect();
+                        break Some(Token::Text(text));
+                    }
+                    // Secção CDATA vazia: não emite token.
+                    continue 'outer;
+                }
+                // CDATA em conteúdo HTML é um comentário "bogus".
+                i += 9;
+                let mut content = String::from("[CDATA[");
+                while i < chars.len() && chars[i] != '>' {
+                    let c = chars[i];
+                    content.push(if c == '\0' { '\u{FFFD}' } else { c });
+                    i += 1;
+                }
+                if i < chars.len() {
+                    i += 1;
+                }
+                break Some(Token::Comment(content));
             }
-            tokens.push(Token::Text(decode_entities(&text, false)));
-            continue;
-        }
 
-        if starts_with_at(&chars, i, "<!--") {
-            i += 4;
-            // Abrupt-closing-of-empty-comment: `<!-->` e `<!--->`.
-            if i < chars.len() && chars[i] == '>' {
-                i += 1;
-                tokens.push(Token::Comment(String::new()));
-                continue;
+            if starts_with_at(chars, i, "<!")
+                && !starts_with_at(chars, i, "<!--")
+                && !starts_with_at(chars, i, "<![CDATA[")
+                && i + 9 <= chars.len()
+                && chars[i + 2..i + 9]
+                    .iter()
+                    .map(|c| c.to_ascii_lowercase())
+                    .eq("doctype".chars())
+            {
+                let rest_start = i + 9;
+                while i < chars.len() && chars[i] != '>' {
+                    i += 1;
+                }
+                let mode = classify_doctype(&chars[rest_start..i]);
+                if i < chars.len() {
+                    i += 1;
+                }
+                break Some(Token::Doctype(mode));
             }
-            if i + 1 < chars.len() && chars[i] == '-' && chars[i + 1] == '>' {
+
+            // Comentário bogus WHATWG (`<!...>` mal formado).
+            if starts_with_at(chars, i, "<!") {
                 i += 2;
-                tokens.push(Token::Comment(String::new()));
-                continue;
+                let mut data = String::new();
+                while i < chars.len() && chars[i] != '>' {
+                    let c = chars[i];
+                    data.push(if c == '\0' { '\u{FFFD}' } else { c });
+                    i += 1;
+                }
+                if i < chars.len() {
+                    i += 1;
+                }
+                break Some(Token::Comment(data));
             }
-            let mut comment = String::new();
+
+            // Instrução de processamento (`<?target data?>`).
+            if starts_with_at(chars, i, "<?") {
+                let mut tmp = Vec::new();
+                tokenize_pi(chars, &mut i, &mut tmp);
+                if let Some(tok) = tmp.into_iter().next() {
+                    break Some(tok);
+                }
+                continue 'outer;
+            }
+
+            let is_end = starts_with_at(chars, i, "</");
+            if !is_end && !chars.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
+                // `<` seguido de algo que não inicia uma tag é texto literal.
+                i += 1;
+                break Some(Token::Text("<".to_string()));
+            }
+            if is_end {
+                // Estado "end tag open": `</` seguido de algo que não é letra.
+                match chars.get(i + 2) {
+                    None => {
+                        i = chars.len();
+                        break Some(Token::Text("</".to_string()));
+                    }
+                    Some('>') => {
+                        // `</>`: parse error, token ignorado.
+                        i += 3;
+                        continue 'outer;
+                    }
+                    Some(c) if !c.is_ascii_alphabetic() => {
+                        // Comentário bogus: tudo até `>` (exclusive).
+                        i += 2;
+                        let mut data = String::new();
+                        while i < chars.len() && chars[i] != '>' {
+                            data.push(chars[i]);
+                            i += 1;
+                        }
+                        if i < chars.len() {
+                            i += 1;
+                        }
+                        break Some(Token::Comment(data.replace('\0', "\u{FFFD}")));
+                    }
+                    _ => {}
+                }
+            }
+            i += if is_end { 2 } else { 1 };
+
+            let mut name = String::new();
+            // Estado "tag name": tudo exceto espaço, `/` e `>` faz parte do
+            // nome (incluindo `<`, aspas e `\`).
+            while i < chars.len()
+                && !is_ascii_whitespace(chars[i])
+                && chars[i] != '/'
+                && chars[i] != '>'
+                && chars[i] != '\0'
+            {
+                name.push(chars[i].to_ascii_lowercase());
+                i += 1;
+            }
+            if name.is_empty() {
+                if is_end {
+                    if i < chars.len() && chars[i] == '>' {
+                        i += 1; // `</>` é ignorado
+                        continue 'outer;
+                    }
+                    break Some(Token::Text("</".to_string()));
+                }
+                break Some(Token::Text("<".to_string()));
+            }
+
+            if is_end {
+                // Atributos de end tag (ex.: `</script foo=">" dd>`) podem
+                // conter `>` entre aspas.
+                let mut quote: Option<char> = None;
+                let mut complete = false;
+                while i < chars.len() {
+                    if let Some(q) = quote {
+                        if chars[i] == q {
+                            quote = None;
+                        }
+                    } else if chars[i] == '"' || chars[i] == '\'' {
+                        quote = Some(chars[i]);
+                    } else if chars[i] == '>' {
+                        i += 1;
+                        complete = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if complete {
+                    break Some(Token::EndTag { name });
+                }
+                continue 'outer;
+            }
+
+            let mut attrs: Vec<(String, String)> = Vec::new();
+            let mut self_closing = false;
+            let mut complete = false;
             loop {
-                if starts_with_at(&chars, i, "-->") || starts_with_at(&chars, i, "--!>") {
-                    break;
+                while i < chars.len() && is_ascii_whitespace(chars[i]) {
+                    i += 1;
                 }
                 if i >= chars.len() {
                     break;
                 }
-                comment.push(chars[i]);
-                i += 1;
-            }
-            let skip = if starts_with_at(&chars, i, "--!>") {
-                4
-            } else {
-                3
-            };
-            i = (i + skip).min(chars.len());
-            tokens.push(Token::Comment(comment.replace('\0', "\u{FFFD}")));
-            continue;
-        }
-
-        // CDATA fora de contexto estrangeiro é um comentário "bogus" WHATWG.
-        if starts_with_at(&chars, i, "<![CDATA[") {
-            i += 9;
-            let mut content = String::from("[CDATA[");
-            while i < chars.len() && chars[i] != '>' {
-                content.push(chars[i]);
-                i += 1;
-            }
-            if i < chars.len() {
-                i += 1;
-            }
-            tokens.push(Token::Comment(content));
-            continue;
-        }
-
-        if starts_with_at(&chars, i, "<!")
-            && !starts_with_at(&chars, i, "<!--")
-            && !starts_with_at(&chars, i, "<![CDATA[")
-            && i + 9 <= chars.len()
-            && chars[i + 2..i + 9]
-                .iter()
-                .map(|c| c.to_ascii_lowercase())
-                .eq("doctype".chars())
-        {
-            let rest_start = i + 9;
-            while i < chars.len() && chars[i] != '>' {
-                i += 1;
-            }
-            let mode = classify_doctype(&chars[rest_start..i]);
-            if i < chars.len() {
-                i += 1;
-            }
-            tokens.push(Token::Doctype(mode));
-            continue;
-        }
-
-        // Comentário bogus WHATWG (`<!...>` mal formado).
-        if starts_with_at(&chars, i, "<!") {
-            i += 2;
-            let mut data = String::new();
-            while i < chars.len() && chars[i] != '>' {
-                let c = chars[i];
-                data.push(if c == '\0' { '\u{FFFD}' } else { c });
-                i += 1;
-            }
-            if i < chars.len() {
-                i += 1;
-            }
-            tokens.push(Token::Comment(data));
-            continue;
-        }
-
-        // Instrução de processamento (`<?target data?>`).
-        if starts_with_at(&chars, i, "<?") {
-            tokenize_pi(&chars, &mut i, &mut tokens);
-            continue;
-        }
-
-        let is_end = starts_with_at(&chars, i, "</");
-        if !is_end && !chars.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
-            // `<` seguido de algo que não inicia uma tag é texto literal.
-            tokens.push(Token::Text("<".to_string()));
-            i += 1;
-            continue;
-        }
-        if is_end {
-            // Estado "end tag open": `</` seguido de algo que não é letra.
-            match chars.get(i + 2) {
-                None => {
-                    tokens.push(Token::Text("</".to_string()));
-                    i = chars.len();
-                    continue;
-                }
-                Some('>') => {
-                    // `</>`: parse error, token ignorado.
-                    i += 3;
-                    continue;
-                }
-                Some(c) if !c.is_ascii_alphabetic() => {
-                    // Comentário bogus: tudo até `>` (exclusive).
-                    i += 2;
-                    let mut data = String::new();
-                    while i < chars.len() && chars[i] != '>' {
-                        data.push(chars[i]);
-                        i += 1;
-                    }
-                    if i < chars.len() {
-                        i += 1;
-                    }
-                    tokens.push(Token::Comment(data.replace('\0', "\u{FFFD}")));
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        i += if is_end { 2 } else { 1 };
-
-        let mut name = String::new();
-        // Estado "tag name": tudo exceto espaço, `/` e `>` faz parte do nome
-        // (incluindo `<`, aspas e `\`).
-        while i < chars.len()
-            && !is_ascii_whitespace(chars[i])
-            && chars[i] != '/'
-            && chars[i] != '>'
-            && chars[i] != '\0'
-        {
-            name.push(chars[i].to_ascii_lowercase());
-            i += 1;
-        }
-        if name.is_empty() {
-            if is_end {
-                if i < chars.len() && chars[i] == '>' {
-                    i += 1; // `</>` é ignorado
-                } else {
-                    tokens.push(Token::Text("</".to_string()));
-                }
-            } else {
-                tokens.push(Token::Text("<".to_string()));
-            }
-            continue;
-        }
-
-        if is_end {
-            // Atributos de end tag (ex.: `</script foo=">" dd>`) podem conter `>` entre aspas.
-            let mut quote: Option<char> = None;
-            let mut complete = false;
-            while i < chars.len() {
-                if let Some(q) = quote {
-                    if chars[i] == q {
-                        quote = None;
-                    }
-                } else if chars[i] == '"' || chars[i] == '\'' {
-                    quote = Some(chars[i]);
-                } else if chars[i] == '>' {
+                if chars[i] == '>' {
                     i += 1;
                     complete = true;
                     break;
                 }
-                i += 1;
-            }
-            if complete {
-                tokens.push(Token::EndTag { name });
-            }
-            continue;
-        }
-
-        let mut attrs: Vec<(String, String)> = Vec::new();
-        let mut self_closing = false;
-        let mut complete = false;
-        loop {
-            while i < chars.len() && is_ascii_whitespace(chars[i]) {
-                i += 1;
-            }
-            if i >= chars.len() {
-                break;
-            }
-            if chars[i] == '>' {
-                i += 1;
-                complete = true;
-                break;
-            }
-            if chars[i] == '/' {
-                self_closing = true;
-                i += 1;
-                if i < chars.len() && chars[i] == '>' {
+                if chars[i] == '/' {
+                    self_closing = true;
                     i += 1;
-                    complete = true;
-                    break;
+                    if i < chars.len() && chars[i] == '>' {
+                        i += 1;
+                        complete = true;
+                        break;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            // Estado "attribute name": aceita aspas, `<`, `\`, etc. (parse
-            // errors na spec, mas fazem parte do nome do atributo).
-            let mut attr_name = String::new();
-            while i < chars.len()
-                && chars[i] != '='
-                && !is_ascii_whitespace(chars[i])
-                && chars[i] != '>'
-                && chars[i] != '/'
-                && chars[i] != '\0'
-            {
-                attr_name.push(chars[i].to_ascii_lowercase());
-                i += 1;
-            }
-            if attr_name.is_empty() {
-                i += 1;
-                continue;
-            }
-            while i < chars.len() && is_ascii_whitespace(chars[i]) {
-                i += 1;
-            }
-            let mut value = String::new();
-            if i < chars.len() && chars[i] == '=' {
-                i += 1;
+                // Estado "attribute name": aceita aspas, `<`, `\`, etc.
+                let mut attr_name = String::new();
+                while i < chars.len()
+                    && chars[i] != '='
+                    && !is_ascii_whitespace(chars[i])
+                    && chars[i] != '>'
+                    && chars[i] != '/'
+                    && chars[i] != '\0'
+                {
+                    attr_name.push(chars[i].to_ascii_lowercase());
+                    i += 1;
+                }
+                if attr_name.is_empty() {
+                    i += 1;
+                    continue;
+                }
                 while i < chars.len() && is_ascii_whitespace(chars[i]) {
                     i += 1;
                 }
-                if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
-                    let quote = chars[i];
+                let mut value = String::new();
+                if i < chars.len() && chars[i] == '=' {
                     i += 1;
-                    while i < chars.len() && chars[i] != quote {
-                        value.push(chars[i]);
+                    while i < chars.len() && is_ascii_whitespace(chars[i]) {
                         i += 1;
                     }
-                    if i < chars.len() {
+                    if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
+                        let quote = chars[i];
                         i += 1;
-                    }
-                } else {
-                    while i < chars.len() && !is_ascii_whitespace(chars[i]) && chars[i] != '>' {
-                        value.push(chars[i]);
-                        i += 1;
+                        while i < chars.len() && chars[i] != quote {
+                            value.push(chars[i]);
+                            i += 1;
+                        }
+                        if i < chars.len() {
+                            i += 1;
+                        }
+                    } else {
+                        while i < chars.len() && !is_ascii_whitespace(chars[i]) && chars[i] != '>' {
+                            value.push(chars[i]);
+                            i += 1;
+                        }
                     }
                 }
+                if !attrs.iter().any(|(k, _)| k == &attr_name) {
+                    attrs.push((attr_name, decode_entities(&value, true)));
+                }
             }
-            if !attrs.iter().any(|(k, _)| k == &attr_name) {
-                attrs.push((attr_name, decode_entities(&value, true)));
-            }
-        }
 
-        if complete {
-            if is_raw_text(&name) && !self_closing {
-                raw_tag = Some(name.clone());
+            if complete {
+                break Some(Token::StartTag {
+                    name,
+                    attrs,
+                    self_closing,
+                });
             }
-            tokens.push(Token::StartTag {
-                name,
-                attrs,
-                self_closing,
-            });
-        }
+            continue 'outer;
+        };
+        self.pos = i;
+        token
     }
-
-    tokens
 }
 
 pub fn parse(html: &str) -> Node {
@@ -1049,7 +1115,8 @@ pub fn parse(html: &str) -> Node {
     } else {
         html
     };
-    crate::tree::build(tokenize(html))
+    let mut tokenizer = Tokenizer::new(html);
+    crate::tree::build_from_tokenizer(&mut tokenizer)
 }
 
 #[cfg(test)]
@@ -1314,5 +1381,111 @@ mod tests {
                 .text_content(),
             "<?pi>"
         );
+    }
+
+    #[test]
+    fn foreign_content_namespaces_adjustments_cdata_and_breakout() {
+        fn ns_of(node: &Node) -> Option<Namespace> {
+            match node {
+                Node::Element { ns, .. } => Some(*ns),
+                _ => None,
+            }
+        }
+
+        // Elementos e atributos SVG são ajustados para a capitalização da spec;
+        // `foreignObject` é integration point e o seu conteúdo volta a HTML.
+        let doc = parse(
+            "<svg viewbox=\"0 0 1 1\"><lineargradient gradientunits=\"userSpaceOnUse\">\
+             </lineargradient><foreignobject><p>hi</p></foreignobject><link/></svg>",
+        );
+        let svg = find(&doc, "svg").unwrap();
+        assert_eq!(ns_of(svg), Some(Namespace::Svg));
+        assert_eq!(svg.attr("viewBox"), Some("0 0 1 1"));
+        let gradient = find(svg, "linearGradient").unwrap();
+        assert_eq!(gradient.attr("gradientUnits"), Some("userSpaceOnUse"));
+        let fo = find(svg, "foreignObject").unwrap();
+        assert_eq!(ns_of(fo), Some(Namespace::Svg));
+        let p = find(fo, "p").unwrap();
+        assert_eq!(ns_of(p), Some(Namespace::Html));
+        assert_eq!(p.text_content(), "hi");
+        // Elementos foreign não usam as regras de void HTML na serialização.
+        let mut out = String::new();
+        svg.serialize(&mut out);
+        assert!(out.contains("<link></link>"));
+        // Atributos com prefixo de namespace mantêm o nome qualificado.
+        let doc = parse("<svg xlink:href=\"a\" xml:lang=\"pt\"></svg>");
+        let svg = find(&doc, "svg").unwrap();
+        assert_eq!(svg.attr("xlink:href"), Some("a"));
+        assert_eq!(svg.attr("xml:lang"), Some("pt"));
+
+        // MathML: `definitionURL` ajustado; `<mi>` é text integration point,
+        // logo `<b>` no seu interior pertence ao namespace HTML.
+        let doc = parse("<math definitionurl=\"u\"><mi><b>x</b></mi></math>");
+        let math = find(&doc, "math").unwrap();
+        assert_eq!(ns_of(math), Some(Namespace::MathMl));
+        assert_eq!(math.attr("definitionURL"), Some("u"));
+        let mi = find(math, "mi").unwrap();
+        assert_eq!(ns_of(mi), Some(Namespace::MathMl));
+        assert_eq!(ns_of(find(mi, "b").unwrap()), Some(Namespace::Html));
+
+        // `annotation-xml` com encoding HTML é HTML integration point.
+        let doc = parse(
+            "<math><annotation-xml encoding=\"text/html\"><div>x</div></annotation-xml>\
+             <annotation-xml><foo>y</foo></annotation-xml></math>",
+        );
+        let anns: Vec<&Node> = find(&doc, "math")
+            .unwrap()
+            .children()
+            .iter()
+            .filter(|n| n.tag() == Some("annotation-xml"))
+            .collect();
+        assert_eq!(ns_of(find(anns[0], "div").unwrap()), Some(Namespace::Html));
+        assert_eq!(
+            ns_of(find(anns[1], "foo").unwrap()),
+            Some(Namespace::MathMl)
+        );
+        // `<svg>` dentro de `annotation-xml` segue sempre as regras HTML,
+        // mesmo sem atributo `encoding`.
+        let doc = parse("<math><annotation-xml><svg><circle/></svg></annotation-xml></math>");
+        assert_eq!(ns_of(find(&doc, "svg").unwrap()), Some(Namespace::Svg));
+        assert_eq!(ns_of(find(&doc, "circle").unwrap()), Some(Namespace::Svg));
+
+        // CDATA só é reconhecido em conteúdo foreign; em HTML vira comentário
+        // bogus. Em foreign não há descodificação de entidades nem NUL literal.
+        let doc = parse("<svg><![CDATA[a < b &amp; ]]>c]]></svg>");
+        assert_eq!(
+            find(&doc, "svg").unwrap().text_content(),
+            "a < b &amp; c]]>"
+        );
+        let doc = parse("<div><![CDATA[x]]></div>");
+        let div = find(&doc, "div").unwrap();
+        assert_eq!(div.children(), &[Node::Comment("[CDATA[x]]".to_string())]);
+        // O NUL dentro de CDATA é preservado pelo tokenizer, mas as regras
+        // de conteúdo foreign substituem-no por U+FFFD na árvore.
+        let doc = parse("<svg><![CDATA[a\0b]]></svg>");
+        assert_eq!(find(&doc, "svg").unwrap().text_content(), "a\u{FFFD}b");
+
+        // Start tag de *breakout* (`<p>`) fecha o conteúdo foreign e é
+        // reprocessado em HTML, ficando irmão do `<svg>`.
+        let doc = parse("<svg><g><p>html</p></g></svg>");
+        let body = find(&doc, "body").unwrap();
+        let svg = find(body, "svg").unwrap();
+        assert!(find(svg, "p").is_none());
+        let p = find(body, "p").unwrap();
+        assert_eq!(ns_of(p), Some(Namespace::Html));
+        assert_eq!(p.text_content(), "html");
+
+        // End tag `</p>` e `</br>` também fazem breakout; `</script>` fecha
+        // apenas um `script` em SVG.
+        let doc = parse("<svg><g></p></svg>");
+        assert_eq!(ns_of(find(&doc, "p").unwrap()), Some(Namespace::Html));
+        let doc = parse("<svg><script>abc</script><circle/></svg>");
+        let svg = find(&doc, "svg").unwrap();
+        let tags: Vec<Option<&str>> = svg.children().iter().map(Node::tag).collect();
+        assert_eq!(tags, vec![Some("script"), Some("circle")]);
+        assert_eq!(find(svg, "script").unwrap().text_content(), "abc");
+        let circle = find(svg, "circle").unwrap();
+        assert_eq!(ns_of(circle), Some(Namespace::Svg));
+        assert_eq!(circle.children().len(), 0);
     }
 }

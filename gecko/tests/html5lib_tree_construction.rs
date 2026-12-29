@@ -4,11 +4,12 @@
 //! Os `.dat` são lidos de `<suite>/tree-construction` (ou `HTML5LIB_TREE`).
 //! Cada teste tem `#data` (input) e `#document` (dump esperado). Casos com
 //! `#document-fragment`, `#script-on`/`#script-off` ou dumps com
-//! construtores não suportados (SVG/MathML, template, `content`,
-//! atributos com designador de namespace) são ignorados. Nós ao nível do
-//! documento (DOCTYPE, comentários, PI) e filhos não-elemento de `<html>`
-//! não entram na serialização porque `Document` contém apenas os filhos
-//! elemento de `<html>`.
+//! construtores não suportados (template/`content`) são ignorados. Elementos
+//! e atributos em namespaces (SVG/MathML) são suportados (`<svg local>`,
+//! `<math local>`, `xlink href`, `xml lang`). Nós ao nível do documento
+//! (DOCTYPE, comentários, PI) e filhos não-elemento de `<html>` não entram na
+//! serialização porque `Document` contém apenas os filhos elemento de
+//! `<html>`.
 //! O dump é convertido em HTML e comparam-se as árvores produzidas por
 //! `gecko::parser::parse` para `input` e para o HTML esperado (mesmo
 //! método do harness de tokenizer).
@@ -52,6 +53,7 @@ fn tree_dir() -> Option<PathBuf> {
 
 struct El {
     tag: String,
+    foreign: bool,
     attrs: Vec<(String, String)>,
     children: Vec<Child>,
 }
@@ -101,7 +103,7 @@ impl El {
             s.push('"');
         }
         s.push('>');
-        if is_void(&self.tag) {
+        if !self.foreign && is_void(&self.tag) {
             return;
         }
         for c in &self.children {
@@ -161,26 +163,37 @@ fn parse_attr_line(content: &str) -> Option<(String, String)> {
     if !value.starts_with('"') || !value.ends_with('"') || value.len() < 2 {
         return None;
     }
-    if name.is_empty()
-        || name.contains(':')
-        || name.contains('<')
-        || name.contains('>')
-        || name.contains(' ')
+    if name.is_empty() || name.contains('>') {
+        return None;
+    }
+    // O dump escreve atributos com namespace como `prefixo local="valor"`;
+    // a serialização do `Node` usa o nome qualificado `prefixo:local`.
+    let key = if let Some((prefix, local)) = name.split_once(' ') {
+        if prefix.is_empty() || local.is_empty() || local.contains(' ') {
+            return None;
+        }
+        format!("{prefix}:{local}")
+    } else {
+        name.to_string()
+    };
+    Some((key, value[1..value.len() - 1].to_string()))
+}
+
+/// Devolve `(tag local, é_foreign)`. O dump prefixa elementos SVG/MathML com
+/// `svg ` / `math `; a árvore `Node` guarda o nome local já ajustado.
+fn parse_element_line(content: &str) -> Option<(String, bool)> {
+    let inner = content.strip_prefix('<')?.strip_suffix('>')?;
+    if inner.is_empty() || inner.contains('\t') || inner.starts_with('!') || inner.starts_with('?')
     {
         return None;
     }
-    Some((name.to_string(), value[1..value.len() - 1].to_string()))
-}
-
-fn parse_element_line(content: &str) -> Option<String> {
-    if !content.starts_with('<') || !content.ends_with('>') {
-        return None;
+    if let Some((ns, local)) = inner.split_once(' ') {
+        if !matches!(ns, "svg" | "math") || local.is_empty() || local.contains(' ') {
+            return None;
+        }
+        return Some((local.to_string(), true));
     }
-    let inner = &content[1..content.len() - 1];
-    if inner.contains(' ') || inner.contains('\t') || inner.is_empty() {
-        return None;
-    }
-    Some(inner.to_string())
+    Some((inner.to_string(), false))
 }
 
 fn parse_text_line(content: &str) -> Option<String> {
@@ -222,10 +235,11 @@ fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El>
     if d != depth {
         return None;
     }
-    let tag = parse_element_line(&content)?;
+    let (tag, foreign) = parse_element_line(&content)?;
     *i += 1;
     let mut el = El {
         tag,
+        foreign,
         attrs: Vec::new(),
         children: Vec::new(),
     };

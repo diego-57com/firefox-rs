@@ -186,7 +186,7 @@ impl FrameTree {
 
     fn child_element(dom: &Dom, child: NodeId) -> Option<Element<'_>> {
         match dom.kind(child) {
-            NodeKind::Element { tag, attrs } => Some(Element { tag, attrs }),
+            NodeKind::Element { tag, attrs, .. } => Some(Element { tag, attrs }),
             _ => None,
         }
     }
@@ -345,7 +345,7 @@ impl FrameTree {
         }
 
         let (tag, _) = match dom.kind(node) {
-            NodeKind::Element { tag, attrs } => (tag.as_str(), attrs),
+            NodeKind::Element { tag, attrs, .. } => (tag.as_str(), attrs),
             _ => unreachable!(),
         };
         let style = Self::child_style(dom, sheet, node, parent_style, prev_sibling);

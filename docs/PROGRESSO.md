@@ -353,10 +353,56 @@
 - 62 testes no workspace (60 unitários + 2 conformidade), `clippy -D warnings`
   e `fmt` limpos; 248 casos de fragmento/scripting fora do total (206 + 42)
 
-## Próximos passos (2026-12-28)
+## 2026-12-29 — Conteúdo foreign SVG/MathML e namespaces (1601/1601) ✅
+
+- `gecko/src/parser.rs`:
+  - tokenizer passa a ser incremental (`Tokenizer` com `next_token(cdata_allowed)`
+    e `switch_to`), permitindo ao tree builder mudar de estado a meio do
+    documento: `TokenizerState::{Data, Rcdata, Rawtext, Script, Plaintext}`
+  - secções `<![CDATA[...]]>` reconhecidas em conteúdo foreign (texto cru, sem
+    descodificar entidades; NUL passa a U+FFFD nas regras foreign); em conteúdo
+    HTML continuam a ser comentário *bogus* `[CDATA[...]]`
+  - novo `Namespace { Html, Svg, MathMl }`; `Node::Element` passa a ter `ns` e a
+    serialização só aplica regras de void HTML a elementos no namespace HTML
+  - `<title>`/`<textarea>` (RCDATA), `<style>`/`<noframes>`/`<noscript>`/`<xmp>`/
+    `<iframe>`/`<noembed>` (RAWTEXT), `<script>` e `<plaintext>` passam a ser
+    estados do tokenizer pedidos pelo tree builder
+- `gecko/src/tree.rs`:
+  - regras de conteúdo foreign da spec: pontos de integração MathML
+    (`mi`/`mo`/`mn`/`ms`/`mtext`) e HTML (`annotation-xml` com `encoding`
+    `text/html`/`application/xhtml+xml`, SVG `foreignObject`/`desc`/`title`)
+  - ajustes de nomes: tags e atributos SVG (`viewBox`, `gradientUnits`,
+    `linearGradient`, `foreignObject`, …) e atributo MathML
+    `definitionurl` → `definitionURL`; atributos com prefixo mantêm o nome
+    qualificado (`xlink:href`, `xml:lang`)
+  - *breakout* para HTML (lista de start tags e `</br>`/`</p>`, incluindo
+    `font` com `color`/`face`/`size`), fecho de `<script>` em SVG, end tags
+    foreign por comparação sem distinção de maiúsculas/minúsculas
+  - `<math>` e `<svg>` em *in body* criam elementos foreign (com fecho
+    imediato se `self-closing`); helpers de scope, *special*, *reset insertion
+    mode*, *adoption agency*, *foster parenting* e implied end tags passam a
+    ter em conta o namespace
+- `gecko/src/dom.rs`, `frame.rs`, `layout.rs`: `NodeKind::Element` propaga `ns`;
+  nós criados por JS/DOM ficam em `Namespace::Html`
+- `gecko/tests/html5lib_tree_construction.rs`:
+  - elementos do dump `<svg local>`/`<math local>` mapeados para o nome local
+    (já ajustado) e tratados como não-void na serialização esperada
+  - atributos do dump com namespace (`xlink href`, `xml lang`, …) mapeados para
+    o nome qualificado `prefixo:local`; nomes de atributo com `:` e `<` aceites
+  - casos antes ignorados por SVG/MathML, namespaces e nomes de atributo
+    especiais passam a ser executados
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **1386 → 1601 (+215)** casos elegíveis, todos a passar (**100,0%**);
+  ignorados **339 → 124** (todos template/`content`); 248 casos de
+  fragmento/scripting continuam fora do total (206 + 42)
+- Novo teste unitário: `foreign_content_namespaces_adjustments_cdata_and_breakout`
+- 63 testes no workspace (61 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos
+
+## Próximos passos (2026-12-29)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Tree construction: fragmentos (`#document-fragment`), template, SVG/MathML
+- Tree construction: `template`/`content`, fragmentos (`#document-fragment`)
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket

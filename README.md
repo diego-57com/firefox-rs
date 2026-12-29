@@ -10,7 +10,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
 | WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
-| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1386/1386 elegíveis) | ~30% |
+| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1601/1601 elegíveis) | ~30% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
@@ -33,8 +33,11 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - Estado centralizado no Rust; a interface é apenas uma "view"
 
 **Fase 2 — Parser HTML + DOM (em curso):**
-- Tokenizer HTML5 (tags, atributos, entidades, comentários, doctype)
+- Tokenizer HTML5 incremental (tags, atributos, entidades, comentários,
+  doctype, instruções de processamento, CDATA em conteúdo foreign)
 - Texto raw em `script`/`style`/`title`, elementos void, fecho implícito
+- Conteúdo foreign SVG/MathML com namespaces, ajustes de nomes e pontos de
+  integração HTML, e *breakout* para HTML
 - Estrutura implícita `html`/`head`/`body`, serialização de volta a HTML
 - Utilitário: `firefox-rs --dump-html ficheiro.html`
 
@@ -74,19 +77,26 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   longa, referências numéricas com remapeamento Windows-1252 e regras de atributo
 - `tree`: construção de árvore HTML5 em arena (modos de inserção, *adoption
   agency*, *foster parenting*, *active formatting elements*, quirks mode,
-  frameset-ok, ruby, select/`<selectedcontent>`) — **1386/1386 (100%)** nos casos
-  elegíveis dos testes `.dat` da WPT (DOCTYPE com quirks/limited-quirks,
-  comentários e instruções de processamento ao nível do documento)
-- `parser`: instruções de processamento `<?target data?>` (estados WHATWG de
-  *processing instruction open/target/after target/data/questionable*; alvos
-  `xml`/`xml-stylesheet` e sintaxe inválida viram comentários *bogus*; EOF
-  descarta a PI incompleta), `Node::ProcessingInstruction` serializado como
-  `<?target data?>`
+  frameset-ok, ruby, select/`<selectedcontent>`, conteúdo foreign SVG/MathML
+  com namespaces, ajustes de nomes, pontos de integração HTML e *breakout*) —
+  **1601/1601 (100%)** nos casos elegíveis dos testes `.dat` da WPT (DOCTYPE com
+  quirks/limited-quirks, comentários, instruções de processamento e conteúdo
+  foreign; restam apenas 124 casos de template/`content`)
+- `parser`: tokenizer incremental (`Tokenizer`/`TokenizerState`) com mudanças de
+  estado pedidas pelo tree builder (RCDATA/RAWTEXT/script/plaintext), secções
+  CDATA em conteúdo foreign (em HTML viram comentário *bogus*), instruções de
+  processamento `<?target data?>` (alvos `xml`/`xml-stylesheet` e sintaxe
+  inválida viram comentários *bogus*; EOF descarta a PI incompleta),
+  `Node::ProcessingInstruction` serializado como `<?target data?>`, namespace
+  em `Node::Element` (`Html`/`Svg`/`MathMl`) e serialização que só trata
+  elementos HTML como void
+- `dom`/`frame`/`layout`: propagação do namespace dos elementos; elementos
+  criados por script ficam no namespace HTML
 - `webext`: funções puras do host verificadas por `rust-anything` (404 casos +
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
 - `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
-- 62 testes no workspace (`cargo test --workspace`)
+- 63 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura

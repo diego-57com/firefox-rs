@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use crate::parser::{DoctypeMode, Node, Token, is_ascii_whitespace};
+use crate::parser::{
+    DoctypeMode, Namespace, Node, Token, Tokenizer, TokenizerState, is_ascii_whitespace,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -37,6 +39,7 @@ enum Kind {
     Element {
         tag: String,
         attrs: HashMap<String, String>,
+        ns: Namespace,
     },
     Text(String),
     Comment(String),
@@ -105,16 +108,23 @@ impl Arena {
         }
     }
 
+    fn ns(&self, id: usize) -> Namespace {
+        match &self.nodes[id].kind {
+            Kind::Element { ns, .. } => *ns,
+            _ => Namespace::Html,
+        }
+    }
+
     fn is_el(&self, id: usize) -> bool {
         matches!(self.nodes[id].kind, Kind::Element { .. })
     }
 
     fn clone_detached(&mut self, id: usize) -> usize {
-        let (tag, attrs) = match &self.nodes[id].kind {
-            Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+        let (tag, attrs, ns) = match &self.nodes[id].kind {
+            Kind::Element { tag, attrs, ns } => (tag.clone(), attrs.clone(), *ns),
             _ => return id,
         };
-        self.make(Kind::Element { tag, attrs })
+        self.make(Kind::Element { tag, attrs, ns })
     }
 
     fn reparent_children(&mut self, from: usize, to: usize) {
@@ -128,9 +138,10 @@ impl Arena {
     /// Cópia profunda de um nó e dos seus descendentes (para `<selectedcontent>`).
     fn deep_clone(&mut self, id: usize) -> usize {
         let kind = match &self.nodes[id].kind {
-            Kind::Element { tag, attrs } => Kind::Element {
+            Kind::Element { tag, attrs, ns } => Kind::Element {
                 tag: tag.clone(),
                 attrs: attrs.clone(),
+                ns: *ns,
             },
             Kind::Text(t) => Kind::Text(t.clone()),
             Kind::Comment(c) => Kind::Comment(c.clone()),
@@ -158,9 +169,10 @@ impl Arena {
                     .map(|&c| self.to_node(c))
                     .collect(),
             ),
-            Kind::Element { tag, attrs } => Node::Element {
+            Kind::Element { tag, attrs, ns } => Node::Element {
                 tag: tag.clone(),
                 attrs: attrs.clone(),
+                ns: *ns,
                 children: self.nodes[id]
                     .children
                     .iter()
@@ -303,6 +315,149 @@ fn is_implied_end(tag: &str) -> bool {
     )
 }
 
+/// Nome de atributo MathML não minúsculo (spec: `adjust MathML attributes`).
+fn adjust_mathml_attrs(attrs: &mut HashMap<String, String>) {
+    if let Some(v) = attrs.remove("definitionurl") {
+        attrs.insert("definitionURL".to_string(), v);
+    }
+}
+
+/// Nome de elemento SVG não minúsculo (spec: `adjust SVG tag names`).
+fn adjust_svg_tag(tag: &str) -> &str {
+    match tag {
+        "altglyph" => "altGlyph",
+        "altglyphdef" => "altGlyphDef",
+        "altglyphitem" => "altGlyphItem",
+        "animatecolor" => "animateColor",
+        "animatemotion" => "animateMotion",
+        "animatetransform" => "animateTransform",
+        "clippath" => "clipPath",
+        "feblend" => "feBlend",
+        "fecolormatrix" => "feColorMatrix",
+        "fecomponenttransfer" => "feComponentTransfer",
+        "fecomposite" => "feComposite",
+        "feconvolvematrix" => "feConvolveMatrix",
+        "fediffuselighting" => "feDiffuseLighting",
+        "fedisplacementmap" => "feDisplacementMap",
+        "fedistantlight" => "feDistantLight",
+        "fedropshadow" => "feDropShadow",
+        "feflood" => "feFlood",
+        "fefunca" => "feFuncA",
+        "fefuncb" => "feFuncB",
+        "fefuncg" => "feFuncG",
+        "fefuncr" => "feFuncR",
+        "fegaussianblur" => "feGaussianBlur",
+        "feimage" => "feImage",
+        "femerge" => "feMerge",
+        "femergenode" => "feMergeNode",
+        "femorphology" => "feMorphology",
+        "feoffset" => "feOffset",
+        "fepointlight" => "fePointLight",
+        "fespecularlighting" => "feSpecularLighting",
+        "fespotlight" => "feSpotLight",
+        "fetile" => "feTile",
+        "feturbulence" => "feTurbulence",
+        "foreignobject" => "foreignObject",
+        "glyphref" => "glyphRef",
+        "lineargradient" => "linearGradient",
+        "radialgradient" => "radialGradient",
+        "textpath" => "textPath",
+        _ => tag,
+    }
+}
+
+fn svg_attr_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "attributename" => "attributeName",
+        "attributetype" => "attributeType",
+        "basefrequency" => "baseFrequency",
+        "baseprofile" => "baseProfile",
+        "calcmode" => "calcMode",
+        "clippathunits" => "clipPathUnits",
+        "diffuseconstant" => "diffuseConstant",
+        "edgemode" => "edgeMode",
+        "filterunits" => "filterUnits",
+        "glyphref" => "glyphRef",
+        "gradienttransform" => "gradientTransform",
+        "gradientunits" => "gradientUnits",
+        "kernelmatrix" => "kernelMatrix",
+        "kernelunitlength" => "kernelUnitLength",
+        "keypoints" => "keyPoints",
+        "keysplines" => "keySplines",
+        "keytimes" => "keyTimes",
+        "lengthadjust" => "lengthAdjust",
+        "limitingconeangle" => "limitingConeAngle",
+        "markerheight" => "markerHeight",
+        "markerunits" => "markerUnits",
+        "markerwidth" => "markerWidth",
+        "maskcontentunits" => "maskContentUnits",
+        "maskunits" => "maskUnits",
+        "numoctaves" => "numOctaves",
+        "pathlength" => "pathLength",
+        "patterncontentunits" => "patternContentUnits",
+        "patterntransform" => "patternTransform",
+        "patternunits" => "patternUnits",
+        "pointsatx" => "pointsAtX",
+        "pointsaty" => "pointsAtY",
+        "pointsatz" => "pointsAtZ",
+        "preservealpha" => "preserveAlpha",
+        "preserveaspectratio" => "preserveAspectRatio",
+        "primitiveunits" => "primitiveUnits",
+        "refx" => "refX",
+        "refy" => "refY",
+        "repeatcount" => "repeatCount",
+        "repeatdur" => "repeatDur",
+        "requiredextensions" => "requiredExtensions",
+        "requiredfeatures" => "requiredFeatures",
+        "specularconstant" => "specularConstant",
+        "specularexponent" => "specularExponent",
+        "spreadmethod" => "spreadMethod",
+        "startoffset" => "startOffset",
+        "stddeviation" => "stdDeviation",
+        "stitchtiles" => "stitchTiles",
+        "surfacescale" => "surfaceScale",
+        "systemlanguage" => "systemLanguage",
+        "tablevalues" => "tableValues",
+        "targetx" => "targetX",
+        "targety" => "targetY",
+        "textlength" => "textLength",
+        "viewbox" => "viewBox",
+        "viewtarget" => "viewTarget",
+        "xchannelselector" => "xChannelSelector",
+        "ychannelselector" => "yChannelSelector",
+        "zoomandpan" => "zoomAndPan",
+        _ => return None,
+    })
+}
+
+/// Nomes de atributos SVG não minúsculos (spec: `adjust SVG attributes`).
+fn adjust_svg_attrs(attrs: &mut HashMap<String, String>) {
+    let renames: Vec<(String, &'static str)> = attrs
+        .keys()
+        .filter_map(|k| svg_attr_name(k).map(|new| (k.clone(), new)))
+        .collect();
+    for (old, new) in renames {
+        if let Some(v) = attrs.remove(&old) {
+            attrs.insert(new.to_string(), v);
+        }
+    }
+}
+
+/// Start tags que fazem *breakout* do conteúdo foreign para HTML.
+fn is_foreign_breakout_start(name: &str, attrs: &[(String, String)]) -> bool {
+    match name {
+        "b" | "big" | "blockquote" | "body" | "br" | "center" | "code" | "dd" | "div" | "dl"
+        | "dt" | "em" | "embed" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head" | "hr" | "i"
+        | "img" | "li" | "listing" | "menu" | "meta" | "nobr" | "ol" | "p" | "pre" | "ruby"
+        | "s" | "small" | "span" | "strong" | "strike" | "sub" | "sup" | "table" | "tt" | "u"
+        | "ul" | "var" => true,
+        "font" => attrs
+            .iter()
+            .any(|(k, _)| matches!(k.as_str(), "color" | "face" | "size")),
+        _ => false,
+    }
+}
+
 struct Builder {
     arena: Arena,
     open: Vec<usize>,
@@ -318,6 +473,8 @@ struct Builder {
     frameset_ok: bool,
     /// Ignorar um único LF imediatamente após `<pre>`, `<listing>` ou `<textarea>`.
     ignore_lf: bool,
+    /// Mudança de estado do tokenizer pedida pelo tree builder.
+    tokenizer_state: Option<TokenizerState>,
 }
 
 impl Builder {
@@ -326,6 +483,7 @@ impl Builder {
         let html = arena.make(Kind::Element {
             tag: "html".into(),
             attrs: HashMap::new(),
+            ns: Namespace::Html,
         });
         arena.attach(0, None, html);
         Self {
@@ -342,6 +500,7 @@ impl Builder {
             quirks: true,
             frameset_ok: true,
             ignore_lf: false,
+            tokenizer_state: None,
         }
     }
 
@@ -353,9 +512,66 @@ impl Builder {
         self.arena.tag(self.current())
     }
 
+    fn is_html(&self, id: usize) -> bool {
+        self.arena.ns(id) == Namespace::Html
+    }
+
+    fn current_is_html(&self, tag: &str) -> bool {
+        let id = self.current();
+        self.is_html(id) && self.arena.tag(id) == tag
+    }
+
+    /// Elemento na categoria *special* (spec), atendendo ao namespace.
+    fn is_special_node(&self, id: usize) -> bool {
+        match self.arena.ns(id) {
+            Namespace::Html => is_special(self.arena.tag(id)),
+            Namespace::MathMl => matches!(
+                self.arena.tag(id),
+                "mi" | "mo" | "mn" | "ms" | "mtext" | "annotation-xml"
+            ),
+            Namespace::Svg => matches!(self.arena.tag(id), "foreignObject" | "desc" | "title"),
+        }
+    }
+
+    fn is_scope_boundary_node(&self, id: usize) -> bool {
+        match self.arena.ns(id) {
+            Namespace::Html => is_scope_boundary(self.arena.tag(id)),
+            Namespace::MathMl => matches!(
+                self.arena.tag(id),
+                "mi" | "mo" | "mn" | "ms" | "mtext" | "annotation-xml"
+            ),
+            Namespace::Svg => matches!(self.arena.tag(id), "foreignObject" | "desc" | "title"),
+        }
+    }
+
+    fn is_mathml_text_ip(&self, id: usize) -> bool {
+        self.arena.ns(id) == Namespace::MathMl
+            && matches!(self.arena.tag(id), "mi" | "mo" | "mn" | "ms" | "mtext")
+    }
+
+    /// *HTML integration point* (MathML `annotation-xml` com encoding HTML,
+    /// ou SVG `foreignObject`/`desc`/`title`).
+    fn is_html_integration_point(&self, id: usize) -> bool {
+        match self.arena.ns(id) {
+            Namespace::Svg => matches!(self.arena.tag(id), "foreignObject" | "desc" | "title"),
+            Namespace::MathMl => {
+                self.arena.tag(id) == "annotation-xml"
+                    && matches!(
+                        &self.arena.nodes[id].kind,
+                        Kind::Element { attrs, .. } if attrs.get("encoding").is_some_and(|v| {
+                            v.eq_ignore_ascii_case("text/html")
+                                || v.eq_ignore_ascii_case("application/xhtml+xml")
+                        })
+                    )
+            }
+            Namespace::Html => false,
+        }
+    }
+
     fn appropriate_place(&self) -> (usize, Option<usize>) {
         let current = self.current();
         if self.foster
+            && self.is_html(current)
             && matches!(
                 self.arena.tag(current),
                 "table" | "tbody" | "tfoot" | "thead" | "tr"
@@ -363,7 +579,7 @@ impl Builder {
             && let Some(pos) = self
                 .open
                 .iter()
-                .rposition(|&n| self.arena.tag(n) == "table")
+                .rposition(|&n| self.is_html(n) && self.arena.tag(n) == "table")
         {
             let table = self.open[pos];
             if let Some(parent) = self.arena.nodes[table].parent {
@@ -384,9 +600,19 @@ impl Builder {
     }
 
     fn insert_element(&mut self, tag: &str, attrs: HashMap<String, String>) -> usize {
+        self.insert_foreign_element(tag, attrs, Namespace::Html)
+    }
+
+    fn insert_foreign_element(
+        &mut self,
+        tag: &str,
+        attrs: HashMap<String, String>,
+        ns: Namespace,
+    ) -> usize {
         let id = self.insert(Kind::Element {
             tag: tag.to_string(),
             attrs,
+            ns,
         });
         self.open.push(id);
         id
@@ -396,6 +622,7 @@ impl Builder {
         self.insert(Kind::Element {
             tag: tag.to_string(),
             attrs,
+            ns: Namespace::Html,
         });
     }
 
@@ -436,21 +663,20 @@ impl Builder {
     }
 
     fn pop_until(&mut self, tag: &str) {
-        while self.current_tag() != tag && self.open.len() > 1 {
+        while !self.current_is_html(tag) && self.open.len() > 1 {
             self.pop();
         }
-        if self.current_tag() == tag && self.open.len() > 1 {
+        if self.current_is_html(tag) && self.open.len() > 1 {
             self.pop();
         }
     }
 
     fn in_scope(&self, tag: &str) -> bool {
         for &id in self.open.iter().rev() {
-            let t = self.arena.tag(id);
-            if t == tag {
+            if self.is_html(id) && self.arena.tag(id) == tag {
                 return true;
             }
-            if is_scope_boundary(t) {
+            if self.is_scope_boundary_node(id) {
                 return false;
             }
         }
@@ -459,11 +685,16 @@ impl Builder {
 
     fn in_button_scope(&self, tag: &str) -> bool {
         for &id in self.open.iter().rev() {
-            let t = self.arena.tag(id);
-            if t == tag {
-                return true;
+            if self.is_html(id) {
+                let t = self.arena.tag(id);
+                if t == tag {
+                    return true;
+                }
+                if t == "button" {
+                    return false;
+                }
             }
-            if is_scope_boundary(t) || t == "button" {
+            if self.is_scope_boundary_node(id) {
                 return false;
             }
         }
@@ -472,11 +703,16 @@ impl Builder {
 
     fn in_list_item_scope(&self, tag: &str) -> bool {
         for &id in self.open.iter().rev() {
-            let t = self.arena.tag(id);
-            if t == tag {
-                return true;
+            if self.is_html(id) {
+                let t = self.arena.tag(id);
+                if t == tag {
+                    return true;
+                }
+                if t == "ol" || t == "ul" {
+                    return false;
+                }
             }
-            if is_scope_boundary(t) || t == "ol" || t == "ul" {
+            if self.is_scope_boundary_node(id) {
                 return false;
             }
         }
@@ -485,19 +721,24 @@ impl Builder {
 
     fn in_table_scope(&self, tag: &str) -> bool {
         for &id in self.open.iter().rev() {
-            let t = self.arena.tag(id);
-            if t == tag {
-                return true;
-            }
-            if matches!(t, "html" | "table" | "template") {
-                return false;
+            if self.is_html(id) {
+                let t = self.arena.tag(id);
+                if t == tag {
+                    return true;
+                }
+                if matches!(t, "html" | "table" | "template") {
+                    return false;
+                }
             }
         }
         false
     }
 
     fn generate_implied_end_tags(&mut self, exclude: Option<&str>) {
-        while is_implied_end(self.current_tag()) && Some(self.current_tag()) != exclude {
+        while self.is_html(self.current())
+            && is_implied_end(self.current_tag())
+            && Some(self.current_tag()) != exclude
+        {
             self.pop();
         }
     }
@@ -535,7 +776,7 @@ impl Builder {
             i -= 1;
         }
         let _ = match &self.arena.nodes[self.afe[i].element().unwrap()].kind {
-            Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+            Kind::Element { tag, attrs, .. } => (tag.clone(), attrs.clone()),
             _ => return,
         };
         while i < self.afe.len() {
@@ -543,14 +784,14 @@ impl Builder {
                 i += 1;
                 continue;
             };
-            let (tag, attrs) = match &self.arena.nodes[el].kind {
-                Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+            let (tag, attrs, ns) = match &self.arena.nodes[el].kind {
+                Kind::Element { tag, attrs, ns } => (tag.clone(), attrs.clone(), *ns),
                 _ => {
                     i += 1;
                     continue;
                 }
             };
-            let new_id = self.insert_element(&tag, attrs);
+            let new_id = self.insert_foreign_element(&tag, attrs, ns);
             // A entrada na lista passa a apontar para o clone reconstruído.
             self.afe[i] = Afe::Element(new_id);
             i += 1;
@@ -559,8 +800,8 @@ impl Builder {
 
     fn push_afe(&mut self, id: usize) {
         // Noah's Ark clause: no máximo 3 elementos de formatação idênticos após o último marcador.
-        let (tag, attrs) = match &self.arena.nodes[id].kind {
-            Kind::Element { tag, attrs } => (tag.clone(), attrs.clone()),
+        let (tag, attrs, ns) = match &self.arena.nodes[id].kind {
+            Kind::Element { tag, attrs, ns } => (tag.clone(), attrs.clone(), *ns),
             _ => {
                 self.afe.push(Afe::Element(id));
                 return;
@@ -576,6 +817,7 @@ impl Builder {
         for idx in start..self.afe.len() {
             if let Afe::Element(n) = self.afe[idx]
                 && self.arena.tag(n) == tag
+                && self.arena.ns(n) == ns
                 && matches!(
                     &self.arena.nodes[n].kind,
                     Kind::Element { attrs: a, .. } if *a == attrs
@@ -623,7 +865,7 @@ impl Builder {
             let furthest_block = self.open[fmt_pos..]
                 .iter()
                 .copied()
-                .find(|&id| is_special(self.arena.tag(id)));
+                .find(|&id| self.is_special_node(id));
             let Some(furthest_block) = furthest_block else {
                 while self.open.len() > 1 {
                     let el = self.pop();
@@ -679,15 +921,17 @@ impl Builder {
             }
 
             self.arena.detach(last_node);
-            if matches!(
-                self.arena.tag(common_ancestor),
-                "table" | "tbody" | "tfoot" | "thead" | "tr"
-            ) {
+            if self.is_html(common_ancestor)
+                && matches!(
+                    self.arena.tag(common_ancestor),
+                    "table" | "tbody" | "tfoot" | "thead" | "tr"
+                )
+            {
                 // Último `<table>` na pilha (a tabela interior, se existir).
                 let pos = self
                     .open
                     .iter()
-                    .rposition(|&n| self.arena.tag(n) == "table")
+                    .rposition(|&n| self.is_html(n) && self.arena.tag(n) == "table")
                     .unwrap_or(0);
                 let table = self.open[pos];
                 if let Some(parent) = self.arena.nodes[table].parent {
@@ -720,14 +964,14 @@ impl Builder {
     fn any_other_end_tag(&mut self, name: &str) {
         for idx in (0..self.open.len()).rev() {
             let id = self.open[idx];
-            if self.arena.tag(id) == name {
+            if self.is_html(id) && self.arena.tag(id) == name {
                 self.generate_implied_end_tags(Some(name));
                 while self.open.len() > idx {
                     self.pop();
                 }
                 return;
             }
-            if is_special(self.arena.tag(id)) {
+            if self.is_special_node(id) {
                 return;
             }
         }
@@ -762,11 +1006,15 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "base" | "basefont" | "bgsound" | "link" | "meta" => {
                     self.insert_void(&name, attrs.into_iter().collect());
@@ -774,6 +1022,11 @@ impl Builder {
                 "title" | "style" | "noframes" | "script" | "noscript" => {
                     let attrs = attrs.into_iter().collect();
                     self.insert_element(&name, attrs);
+                    self.tokenizer_state = Some(match name.as_str() {
+                        "title" => TokenizerState::Rcdata("title".into()),
+                        "script" => TokenizerState::Script,
+                        other => TokenizerState::Rawtext(other.to_string()),
+                    });
                     self.original_mode = self.mode;
                     self.mode = Mode::Text;
                 }
@@ -789,7 +1042,7 @@ impl Builder {
                     self.reprocess(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                 }
             },
@@ -837,11 +1090,15 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "body" => {
                     let id = self.insert_element("body", attrs.into_iter().collect());
@@ -861,7 +1118,7 @@ impl Builder {
                     self.process_in_head(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                     if let Some(head) = self.head {
                         self.open.retain(|&n| n != head);
@@ -876,7 +1133,7 @@ impl Builder {
                     self.reprocess(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                 }
             },
@@ -907,7 +1164,11 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "caption" => {
                     self.clear_back_to_table_context("table");
                     self.afe.push(Afe::Marker);
@@ -926,7 +1187,7 @@ impl Builder {
                     self.reprocess(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                 }
                 "tbody" | "tfoot" | "thead" => {
@@ -941,7 +1202,7 @@ impl Builder {
                     self.reprocess(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                 }
                 "table" => {
@@ -951,14 +1212,14 @@ impl Builder {
                         self.reprocess(Token::StartTag {
                             name,
                             attrs,
-                            self_closing: false,
+                            self_closing,
                         });
                     }
                 }
                 "style" | "script" | "template" => self.process_in_head(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "input" => {
                     let map: HashMap<String, String> = attrs.into_iter().collect();
@@ -984,7 +1245,7 @@ impl Builder {
                     self.process_in_body(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                     self.foster = false;
                 }
@@ -1067,33 +1328,37 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "col" => self.insert_void("col", attrs.into_iter().collect()),
                 "template" => self.process_in_head(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 _ => {
-                    if self.current_tag() == "colgroup" {
+                    if self.current_is_html("colgroup") {
                         self.pop();
                         self.mode = Mode::InTable;
                         self.reprocess(Token::StartTag {
                             name,
                             attrs,
-                            self_closing: false,
+                            self_closing,
                         });
                     }
                 }
             },
             Token::EndTag { name } => match name.as_str() {
                 "colgroup" => {
-                    if self.current_tag() == "colgroup" {
+                    if self.current_is_html("colgroup") {
                         self.pop();
                         self.mode = Mode::InTable;
                     }
@@ -1101,7 +1366,7 @@ impl Builder {
                 "col" => {}
                 "template" => self.process_in_head(Token::EndTag { name }),
                 _ => {
-                    if self.current_tag() == "colgroup" {
+                    if self.current_is_html("colgroup") {
                         self.pop();
                         self.mode = Mode::InTable;
                         self.reprocess(Token::EndTag { name });
@@ -1119,7 +1384,7 @@ impl Builder {
                 if rest.is_empty() {
                     return;
                 }
-                if self.current_tag() == "colgroup" {
+                if self.current_is_html("colgroup") {
                     self.pop();
                     self.mode = Mode::InTable;
                     self.reprocess(Token::Text(rest.to_string()));
@@ -1129,10 +1394,12 @@ impl Builder {
     }
 
     fn clear_back_to_table_context(&mut self, tag: &str) {
-        while !matches!(
-            self.current_tag(),
-            "table" | "template" | "html" | "tbody" | "tfoot" | "thead" | "tr"
-        ) {
+        while !(self.is_html(self.current())
+            && matches!(
+                self.current_tag(),
+                "table" | "template" | "html" | "tbody" | "tfoot" | "thead" | "tr"
+            ))
+        {
             self.pop();
         }
         let _ = tag;
@@ -1140,7 +1407,11 @@ impl Builder {
 
     fn process_in_table_body(&mut self, token: Token) {
         match token {
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "tr" => {
                     self.clear_back_to_table_context("tbody");
                     self.insert_element("tr", attrs.into_iter().collect());
@@ -1153,7 +1424,7 @@ impl Builder {
                     self.reprocess(Token::StartTag {
                         name,
                         attrs,
-                        self_closing: false,
+                        self_closing,
                     });
                 }
                 "caption" | "col" | "colgroup" | "tbody" | "tfoot" | "thead" => {
@@ -1167,14 +1438,14 @@ impl Builder {
                         self.reprocess(Token::StartTag {
                             name,
                             attrs,
-                            self_closing: false,
+                            self_closing,
                         });
                     }
                 }
                 _ => self.process_in_table(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
             },
             Token::EndTag { name } => match name.as_str() {
@@ -1205,7 +1476,11 @@ impl Builder {
 
     fn process_in_row(&mut self, token: Token) {
         match token {
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "th" | "td" => {
                     self.clear_back_to_table_context("tr");
                     self.insert_element(&name, attrs.into_iter().collect());
@@ -1220,14 +1495,14 @@ impl Builder {
                         self.reprocess(Token::StartTag {
                             name,
                             attrs,
-                            self_closing: false,
+                            self_closing,
                         });
                     }
                 }
                 _ => self.process_in_table(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
             },
             Token::EndTag { name } => match name.as_str() {
@@ -1263,7 +1538,7 @@ impl Builder {
 
     fn close_cell(&mut self) {
         self.generate_implied_end_tags(None);
-        while self.open.len() > 1 && !matches!(self.current_tag(), "td" | "th") {
+        while self.open.len() > 1 && !self.current_is_html("td") && !self.current_is_html("th") {
             self.pop();
         }
         if self.open.len() > 1 {
@@ -1283,25 +1558,20 @@ impl Builder {
                     self.mode = Mode::InRow;
                 }
             }
-            Token::StartTag { name, .. }
-                if matches!(
-                    name.as_str(),
-                    "caption"
-                        | "col"
-                        | "colgroup"
-                        | "tbody"
-                        | "td"
-                        | "tfoot"
-                        | "th"
-                        | "thead"
-                        | "tr"
-                ) && (self.in_table_scope("td") || self.in_table_scope("th")) =>
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } if matches!(
+                name.as_str(),
+                "caption" | "col" | "colgroup" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr"
+            ) && (self.in_table_scope("td") || self.in_table_scope("th")) =>
             {
                 self.close_cell();
                 self.reprocess(Token::StartTag {
                     name,
-                    attrs: Vec::new(),
-                    self_closing: false,
+                    attrs,
+                    self_closing,
                 });
             }
             Token::EndTag { name }
@@ -1322,6 +1592,9 @@ impl Builder {
 
     fn reset_insertion_mode(&mut self) {
         for &id in self.open.iter().rev() {
+            if !self.is_html(id) {
+                continue;
+            }
             let tag = self.arena.tag(id);
             match tag {
                 "td" | "th" => {
@@ -1422,7 +1695,9 @@ impl Builder {
                         if self.in_button_scope("p") {
                             self.close_p();
                         }
-                        if matches!(self.current_tag(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+                        if self.is_html(self.current())
+                            && matches!(self.current_tag(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+                        {
                             self.pop();
                         }
                         self.insert_element(&name, attrs);
@@ -1451,12 +1726,15 @@ impl Builder {
                         for i in (0..self.open.len()).rev() {
                             let id = self.open[i];
                             let t = self.arena.tag(id).to_string();
-                            if t == "li" {
+                            if self.is_html(id) && t == "li" {
                                 self.generate_implied_end_tags(Some("li"));
                                 self.open.truncate(i);
                                 break;
                             }
-                            if is_special(&t) && !matches!(t.as_str(), "address" | "div" | "p") {
+                            if self.is_special_node(id)
+                                && !(self.is_html(id)
+                                    && matches!(t.as_str(), "address" | "div" | "p"))
+                            {
                                 break;
                             }
                         }
@@ -1470,12 +1748,15 @@ impl Builder {
                         for i in (0..self.open.len()).rev() {
                             let id = self.open[i];
                             let t = self.arena.tag(id).to_string();
-                            if t == "dd" || t == "dt" {
+                            if self.is_html(id) && (t == "dd" || t == "dt") {
                                 self.generate_implied_end_tags(Some(&t));
                                 self.open.truncate(i);
                                 break;
                             }
-                            if is_special(&t) && !matches!(t.as_str(), "address" | "div" | "p") {
+                            if self.is_special_node(id)
+                                && !(self.is_html(id)
+                                    && matches!(t.as_str(), "address" | "div" | "p"))
+                            {
                                 break;
                             }
                         }
@@ -1491,6 +1772,7 @@ impl Builder {
                         self.insert_element("plaintext", attrs);
                         // O modo de inserção mantém-se (o tokenizer passa a
                         // emitir tudo o que resta como texto).
+                        self.tokenizer_state = Some(TokenizerState::Plaintext);
                     }
                     "button" => {
                         if self.in_scope("button") {
@@ -1541,7 +1823,9 @@ impl Builder {
                         self.mode = Mode::InTable;
                     }
                     "frameset" => {
-                        let body = (self.open.len() > 1 && self.arena.tag(self.open[1]) == "body")
+                        let body = (self.open.len() > 1
+                            && self.is_html(self.open[1])
+                            && self.arena.tag(self.open[1]) == "body")
                             .then(|| self.open[1]);
                         if let Some(body) = body
                             && self.frameset_ok
@@ -1590,6 +1874,7 @@ impl Builder {
                     }
                     "textarea" => {
                         self.insert_element("textarea", attrs);
+                        self.tokenizer_state = Some(TokenizerState::Rcdata("textarea".into()));
                         self.ignore_lf = true;
                         self.frameset_ok = false;
                         self.original_mode = self.mode;
@@ -1602,19 +1887,40 @@ impl Builder {
                         self.reconstruct_afe();
                         self.insert_element("xmp", attrs);
                         self.frameset_ok = false;
+                        self.tokenizer_state = Some(TokenizerState::Rawtext("xmp".into()));
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
                     }
                     "iframe" => {
                         self.insert_element("iframe", attrs);
                         self.frameset_ok = false;
+                        self.tokenizer_state = Some(TokenizerState::Rawtext("iframe".into()));
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
                     }
                     "noembed" => {
                         self.insert_element("noembed", attrs);
+                        self.tokenizer_state = Some(TokenizerState::Rawtext("noembed".into()));
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
+                    }
+                    "math" => {
+                        self.reconstruct_afe();
+                        let mut map: HashMap<String, String> = attrs.into_iter().collect();
+                        adjust_mathml_attrs(&mut map);
+                        self.insert_foreign_element("math", map, Namespace::MathMl);
+                        if self_closing {
+                            self.pop();
+                        }
+                    }
+                    "svg" => {
+                        self.reconstruct_afe();
+                        let mut map: HashMap<String, String> = attrs.into_iter().collect();
+                        adjust_svg_attrs(&mut map);
+                        self.insert_foreign_element("svg", map, Namespace::Svg);
+                        if self_closing {
+                            self.pop();
+                        }
                     }
                     "select" => {
                         // Spec atual: <select> dentro de <select> apenas fecha o
@@ -1630,7 +1936,7 @@ impl Builder {
                     "option" => {
                         if self.in_scope("select") {
                             self.generate_implied_end_tags(Some("optgroup"));
-                        } else if self.current_tag() == "option" {
+                        } else if self.current_is_html("option") {
                             self.pop();
                         }
                         self.reconstruct_afe();
@@ -1639,7 +1945,7 @@ impl Builder {
                     "optgroup" => {
                         if self.in_scope("select") {
                             self.generate_implied_end_tags(None);
-                        } else if self.current_tag() == "option" {
+                        } else if self.current_is_html("option") {
                             self.pop();
                         }
                         self.reconstruct_afe();
@@ -1717,17 +2023,19 @@ impl Builder {
                 }
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     if (0..self.open.len()).rev().any(|i| {
-                        matches!(
-                            self.arena.tag(self.open[i]),
-                            "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                        )
+                        self.is_html(self.open[i])
+                            && matches!(
+                                self.arena.tag(self.open[i]),
+                                "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                            )
                     }) {
                         self.generate_implied_end_tags(None);
                         while self.open.len() > 1
-                            && !matches!(
-                                self.current_tag(),
-                                "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                            )
+                            && !(self.is_html(self.current())
+                                && matches!(
+                                    self.current_tag(),
+                                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                                ))
                         {
                             self.pop();
                         }
@@ -1779,11 +2087,15 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "frameset" => {
                     self.insert_element("frameset", attrs.into_iter().collect());
@@ -1792,7 +2104,7 @@ impl Builder {
                 "noframes" => self.process_in_head(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 _ => {}
             },
@@ -1817,16 +2129,20 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "noframes" => self.process_in_head(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 _ => {}
             },
@@ -1850,16 +2166,20 @@ impl Builder {
                 self.arena.attach(0, None, id);
             }
             Token::Doctype(_) => {}
-            Token::StartTag { name, attrs, .. } => match name.as_str() {
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
                 "html" => self.process_in_body(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 "noframes" => self.process_in_head(Token::StartTag {
                     name,
                     attrs,
-                    self_closing: false,
+                    self_closing,
                 }),
                 _ => {}
             },
@@ -1943,6 +2263,163 @@ impl Builder {
         } else {
             token
         };
+        if self.use_foreign_rules(&token) {
+            self.process_foreign(token);
+        } else {
+            self.process_html_token(token);
+        }
+    }
+
+    /// Dispatcher da spec: decide se o token segue as regras de conteúdo
+    /// foreign (SVG/MathML) ou as regras do modo de inserção HTML corrente.
+    fn use_foreign_rules(&self, token: &Token) -> bool {
+        let cur = self.current();
+        match self.arena.ns(cur) {
+            Namespace::Html => false,
+            Namespace::MathMl => {
+                if self.is_mathml_text_ip(cur) {
+                    match token {
+                        Token::StartTag { name, .. } => {
+                            if !matches!(name.as_str(), "mglyph" | "malignmark") {
+                                return false;
+                            }
+                        }
+                        Token::Text(_) => return false,
+                        _ => {}
+                    }
+                }
+                if self.arena.tag(cur) == "annotation-xml" {
+                    if let Token::StartTag { name, .. } = token
+                        && name == "svg"
+                    {
+                        return false;
+                    }
+                    if self.is_html_integration_point(cur)
+                        && matches!(token, Token::StartTag { .. } | Token::Text(_))
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            Namespace::Svg => {
+                !(matches!(self.arena.tag(cur), "foreignObject" | "desc" | "title")
+                    && matches!(token, Token::StartTag { .. } | Token::Text(_)))
+            }
+        }
+    }
+
+    fn process_foreign(&mut self, token: Token) {
+        match token {
+            Token::Text(t) => {
+                let mut out = String::new();
+                let mut non_ws = false;
+                for c in t.chars() {
+                    if c == '\0' {
+                        out.push('\u{FFFD}');
+                    } else {
+                        if !is_ascii_whitespace(c) {
+                            non_ws = true;
+                        }
+                        out.push(c);
+                    }
+                }
+                if non_ws {
+                    self.frameset_ok = false;
+                }
+                self.insert_text(&out);
+            }
+            Token::Comment(c) => self.insert_comment(&c),
+            Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
+            Token::Doctype(_) => {}
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => {
+                if is_foreign_breakout_start(&name, &attrs) {
+                    self.foreign_breakout(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing,
+                    });
+                    return;
+                }
+                let ns = self.arena.ns(self.current());
+                let mut map: HashMap<String, String> = attrs.into_iter().collect();
+                let mut tag = name;
+                match ns {
+                    Namespace::MathMl => adjust_mathml_attrs(&mut map),
+                    Namespace::Svg => {
+                        tag = adjust_svg_tag(&tag).to_string();
+                        adjust_svg_attrs(&mut map);
+                    }
+                    Namespace::Html => {}
+                }
+                self.insert_foreign_element(&tag, map, ns);
+                if self_closing {
+                    // Inclui o caso especial de `<script/>` em SVG: em ambos os
+                    // casos o nó corrente é removido da pilha.
+                    self.pop();
+                }
+            }
+            Token::EndTag { name } => {
+                if name == "br" || name == "p" {
+                    self.foreign_breakout(Token::EndTag { name });
+                } else if name == "script"
+                    && self.arena.ns(self.current()) == Namespace::Svg
+                    && self
+                        .arena
+                        .tag(self.current())
+                        .eq_ignore_ascii_case("script")
+                {
+                    self.pop();
+                } else {
+                    self.foreign_end_tag(&name);
+                }
+            }
+        }
+    }
+
+    /// *Breakout* do conteúdo foreign: encontra o último alvo HTML, HTML
+    /// integration point ou MathML text integration point, fecha tudo acima e
+    /// reprocessa o token nas regras HTML do modo corrente.
+    fn foreign_breakout(&mut self, token: Token) {
+        let mut target_idx = 0;
+        for (i, &id) in self.open.iter().enumerate() {
+            if self.is_html(id) || self.is_mathml_text_ip(id) || self.is_html_integration_point(id)
+            {
+                target_idx = i;
+            }
+        }
+        self.open.truncate(target_idx + 1);
+        self.process_html_token(token);
+    }
+
+    fn foreign_end_tag(&mut self, name: &str) {
+        let mut idx = self.open.len() - 1;
+        loop {
+            if idx == 0 {
+                return;
+            }
+            let id = self.open[idx];
+            if self.arena.tag(id).eq_ignore_ascii_case(name) {
+                self.open.truncate(idx);
+                return;
+            }
+            idx -= 1;
+            let id = self.open[idx];
+            if !self.is_html(id) {
+                continue;
+            }
+            self.process_html_token(Token::EndTag {
+                name: name.to_string(),
+            });
+            return;
+        }
+    }
+
+    fn process_html_token(&mut self, token: Token) {
         match self.mode {
             Mode::Initial => match token {
                 Token::Text(t) if t.chars().all(is_ascii_whitespace) => {}
@@ -2078,6 +2555,43 @@ impl Builder {
             },
         }
     }
+
+    fn finish(mut self) -> Node {
+        // EOF: em modo Text, fecha o elemento raw e regressa ao modo anterior.
+        if self.mode == Mode::Text {
+            if self.open.len() > 1 {
+                self.pop();
+            }
+            self.mode = self.original_mode;
+        }
+        // EOF: fecha os elementos abertos e cria <head>/<body> implícitos sob <html>.
+        while self.open.len() > 1 {
+            self.pop();
+        }
+        let frameset_mode = matches!(
+            self.mode,
+            Mode::InFrameset | Mode::AfterFrameset | Mode::AfterAfterFrameset
+        );
+        if self.head.is_none() && !frameset_mode {
+            let id = self.insert_element("head", HashMap::new());
+            self.head = Some(id);
+            self.pop();
+        }
+        if self.body.is_none() && !frameset_mode {
+            let id = self.insert_element("body", HashMap::new());
+            self.body = Some(id);
+        }
+        self.sync_selectedcontent();
+        // Document contém os filhos de <html> (compatibilidade com a API atual).
+        let html = self.open[0];
+        let children = self.arena.nodes[html]
+            .children
+            .iter()
+            .filter(|&&c| self.arena.is_el(c))
+            .map(|&c| self.arena.to_node(c))
+            .collect();
+        Node::Document(children)
+    }
 }
 
 impl Afe {
@@ -2089,44 +2603,19 @@ impl Afe {
     }
 }
 
-/// Constrói a árvore `Node` a partir da lista de tokens.
-pub(crate) fn build(tokens: Vec<Token>) -> Node {
+/// Constrói a árvore `Node` a partir do tokenizer incremental, aplicando as
+/// mudanças de estado pedidas pelo tree builder (RCDATA/RAWTEXT/script/etc.).
+pub(crate) fn build_from_tokenizer(tokenizer: &mut Tokenizer) -> Node {
     let mut b = Builder::new();
-    for token in tokens {
+    loop {
+        let cdata_allowed = b.arena.ns(b.current()) != Namespace::Html;
+        let Some(token) = tokenizer.next_token(cdata_allowed) else {
+            break;
+        };
         b.step(token);
-    }
-    // EOF: em modo Text, fecha o elemento raw e regressa ao modo anterior.
-    if b.mode == Mode::Text {
-        if b.open.len() > 1 {
-            b.pop();
+        if let Some(state) = b.tokenizer_state.take() {
+            tokenizer.switch_to(state);
         }
-        b.mode = b.original_mode;
     }
-    // EOF: fecha os elementos abertos e cria <head>/<body> implícitos sob <html>.
-    while b.open.len() > 1 {
-        b.pop();
-    }
-    let frameset_mode = matches!(
-        b.mode,
-        Mode::InFrameset | Mode::AfterFrameset | Mode::AfterAfterFrameset
-    );
-    if b.head.is_none() && !frameset_mode {
-        let id = b.insert_element("head", HashMap::new());
-        b.head = Some(id);
-        b.pop();
-    }
-    if b.body.is_none() && !frameset_mode {
-        let id = b.insert_element("body", HashMap::new());
-        b.body = Some(id);
-    }
-    b.sync_selectedcontent();
-    // Document contém os filhos de <html> (compatibilidade com a API atual).
-    let html = b.open[0];
-    let children = b.arena.nodes[html]
-        .children
-        .iter()
-        .filter(|&&c| b.arena.is_el(c))
-        .map(|&c| b.arena.to_node(c))
-        .collect();
-    Node::Document(children)
+    b.finish()
 }
