@@ -27,6 +27,7 @@ enum Mode {
     InTableBody,
     InRow,
     InCell,
+    InTemplate,
     InFrameset,
     AfterFrameset,
     AfterAfterFrameset,
@@ -47,6 +48,8 @@ enum Kind {
         target: String,
         data: String,
     },
+    /// DocumentFragment interno de `<template>` (o *template contents*).
+    TemplateContents,
 }
 
 struct ANode {
@@ -149,6 +152,7 @@ impl Arena {
                 target: target.clone(),
                 data: data.clone(),
             },
+            Kind::TemplateContents => Kind::TemplateContents,
             Kind::Document => return id,
         };
         let new_id = self.make(kind);
@@ -169,22 +173,39 @@ impl Arena {
                     .map(|&c| self.to_node(c))
                     .collect(),
             ),
-            Kind::Element { tag, attrs, ns } => Node::Element {
-                tag: tag.clone(),
-                attrs: attrs.clone(),
-                ns: *ns,
-                children: self.nodes[id]
-                    .children
-                    .iter()
-                    .map(|&c| self.to_node(c))
-                    .collect(),
-            },
+            Kind::Element { tag, attrs, ns } => {
+                let mut children = Vec::new();
+                for &c in &self.nodes[id].children {
+                    // O conteúdo de `<template>` é exposto como filhos do
+                    // elemento na API pública (tal como na serialização HTML).
+                    if matches!(self.nodes[c].kind, Kind::TemplateContents) {
+                        for &gc in &self.nodes[c].children {
+                            children.push(self.to_node(gc));
+                        }
+                    } else {
+                        children.push(self.to_node(c));
+                    }
+                }
+                Node::Element {
+                    tag: tag.clone(),
+                    attrs: attrs.clone(),
+                    ns: *ns,
+                    children,
+                }
+            }
             Kind::Text(t) => Node::Text(t.clone()),
             Kind::Comment(c) => Node::Comment(c.clone()),
             Kind::ProcessingInstruction { target, data } => Node::ProcessingInstruction {
                 target: target.clone(),
                 data: data.clone(),
             },
+            Kind::TemplateContents => Node::Document(
+                self.nodes[id]
+                    .children
+                    .iter()
+                    .map(|&c| self.to_node(c))
+                    .collect(),
+            ),
         }
     }
 }
@@ -284,17 +305,21 @@ fn is_special(tag: &str) -> bool {
             | "script"
             | "search"
             | "section"
+            | "select"
+            | "source"
             | "style"
             | "summary"
             | "table"
             | "tbody"
             | "td"
+            | "template"
             | "textarea"
             | "tfoot"
             | "th"
             | "thead"
             | "title"
             | "tr"
+            | "track"
             | "ul"
             | "wbr"
             | "xmp"
@@ -304,7 +329,16 @@ fn is_special(tag: &str) -> bool {
 fn is_scope_boundary(tag: &str) -> bool {
     matches!(
         tag,
-        "applet" | "caption" | "html" | "marquee" | "object" | "table" | "td" | "th"
+        "applet"
+            | "caption"
+            | "html"
+            | "marquee"
+            | "object"
+            | "select"
+            | "table"
+            | "td"
+            | "template"
+            | "th"
     )
 }
 
@@ -464,6 +498,7 @@ struct Builder {
     afe: Vec<Afe>,
     mode: Mode,
     original_mode: Mode,
+    template_modes: Vec<Mode>,
     head: Option<usize>,
     body: Option<usize>,
     form: Option<usize>,
@@ -492,6 +527,7 @@ impl Builder {
             afe: Vec::new(),
             mode: Mode::Initial,
             original_mode: Mode::InBody,
+            template_modes: Vec::new(),
             head: None,
             body: None,
             form: None,
@@ -568,28 +604,69 @@ impl Builder {
         }
     }
 
-    fn appropriate_place(&self) -> (usize, Option<usize>) {
-        let current = self.current();
+    /// Id do nó `TemplateContents` de um elemento `<template>` HTML.
+    fn template_contents_id(&self, id: usize) -> Option<usize> {
+        if !(self.is_html(id) && self.arena.tag(id) == "template") {
+            return None;
+        }
+        self.arena.nodes[id]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| matches!(self.arena.nodes[c].kind, Kind::TemplateContents))
+    }
+
+    fn has_html_template(&self) -> bool {
+        self.open
+            .iter()
+            .any(|&id| self.is_html(id) && self.arena.tag(id) == "template")
+    }
+
+    /// `true` quando o parser está a analisar conteúdo de `<template>`.
+    fn parsing_template_contents(&self) -> bool {
+        self.has_html_template()
+    }
+
+    /// *Appropriate place for inserting a node* com `overrideTarget` opcional.
+    fn place_for(&self, target: usize) -> (usize, Option<usize>) {
         if self.foster
-            && self.is_html(current)
+            && self.is_html(target)
             && matches!(
-                self.arena.tag(current),
+                self.arena.tag(target),
                 "table" | "tbody" | "tfoot" | "thead" | "tr"
             )
-            && let Some(pos) = self
-                .open
-                .iter()
-                .rposition(|&n| self.is_html(n) && self.arena.tag(n) == "table")
         {
-            let table = self.open[pos];
-            if let Some(parent) = self.arena.nodes[table].parent {
-                return (parent, Some(table));
+            if let Some(pos) = self.open.iter().rposition(|&n| {
+                self.is_html(n) && matches!(self.arena.tag(n), "template" | "table")
+            }) {
+                let node = self.open[pos];
+                if self.is_html(node) && self.arena.tag(node) == "template" {
+                    if let Some(c) = self.template_contents_id(node) {
+                        return (c, None);
+                    }
+                } else {
+                    if let Some(parent) = self.arena.nodes[node].parent {
+                        let parent = self.template_contents_id(parent).unwrap_or(parent);
+                        return (parent, Some(node));
+                    }
+                    if pos > 0 {
+                        let above = self.open[pos - 1];
+                        let parent = self.template_contents_id(above).unwrap_or(above);
+                        return (parent, None);
+                    }
+                }
             }
-            if pos > 0 {
-                return (self.open[pos - 1], None);
-            }
+            return (self.open[0], None);
         }
-        (current, None)
+        if let Some(c) = self.template_contents_id(target) {
+            (c, None)
+        } else {
+            (target, None)
+        }
+    }
+
+    fn appropriate_place(&self) -> (usize, Option<usize>) {
+        self.place_for(self.current())
     }
 
     fn insert(&mut self, kind: Kind) -> usize {
@@ -614,6 +691,10 @@ impl Builder {
             attrs,
             ns,
         });
+        if ns == Namespace::Html && tag == "template" {
+            let contents = self.arena.make(Kind::TemplateContents);
+            self.arena.attach(id, None, contents);
+        }
         self.open.push(id);
         id
     }
@@ -683,6 +764,18 @@ impl Builder {
         false
     }
 
+    fn node_in_scope(&self, id: usize) -> bool {
+        for &n in self.open.iter().rev() {
+            if n == id {
+                return true;
+            }
+            if self.is_scope_boundary_node(n) {
+                return false;
+            }
+        }
+        false
+    }
+
     fn in_button_scope(&self, tag: &str) -> bool {
         for &id in self.open.iter().rev() {
             if self.is_html(id) {
@@ -738,6 +831,34 @@ impl Builder {
         while self.is_html(self.current())
             && is_implied_end(self.current_tag())
             && Some(self.current_tag()) != exclude
+        {
+            self.pop();
+        }
+    }
+
+    fn generate_all_implied_end_tags_thoroughly(&mut self) {
+        while self.is_html(self.current())
+            && matches!(
+                self.current_tag(),
+                "caption"
+                    | "colgroup"
+                    | "dd"
+                    | "dt"
+                    | "li"
+                    | "optgroup"
+                    | "option"
+                    | "p"
+                    | "rb"
+                    | "rp"
+                    | "rt"
+                    | "rtc"
+                    | "tbody"
+                    | "td"
+                    | "tfoot"
+                    | "th"
+                    | "thead"
+                    | "tr"
+            )
         {
             self.pop();
         }
@@ -921,27 +1042,8 @@ impl Builder {
             }
 
             self.arena.detach(last_node);
-            if self.is_html(common_ancestor)
-                && matches!(
-                    self.arena.tag(common_ancestor),
-                    "table" | "tbody" | "tfoot" | "thead" | "tr"
-                )
-            {
-                // Último `<table>` na pilha (a tabela interior, se existir).
-                let pos = self
-                    .open
-                    .iter()
-                    .rposition(|&n| self.is_html(n) && self.arena.tag(n) == "table")
-                    .unwrap_or(0);
-                let table = self.open[pos];
-                if let Some(parent) = self.arena.nodes[table].parent {
-                    self.arena.attach(parent, Some(table), last_node);
-                } else if pos > 0 {
-                    self.arena.attach(self.open[pos - 1], None, last_node);
-                }
-            } else {
-                self.arena.attach(common_ancestor, None, last_node);
-            }
+            let (parent, before) = self.place_for(common_ancestor);
+            self.arena.attach(parent, before, last_node);
 
             let fmt_clone = self.arena.clone_detached(fmt);
             self.arena.reparent_children(furthest_block, fmt_clone);
@@ -1032,9 +1134,11 @@ impl Builder {
                 }
                 "head" => {}
                 "template" => {
-                    self.insert_element("template", HashMap::new());
+                    self.insert_element("template", attrs.into_iter().collect());
                     self.afe.push(Afe::Marker);
                     self.frameset_ok = false;
+                    self.mode = Mode::InTemplate;
+                    self.template_modes.push(Mode::InTemplate);
                 }
                 _ => {
                     self.pop_until("head");
@@ -1060,10 +1164,25 @@ impl Builder {
                     self.mode = Mode::AfterHead;
                     self.reprocess(Token::EndTag { name });
                 }
-                "template" => {}
+                "template" => self.end_template(),
                 _ => {}
             },
         }
+    }
+
+    fn end_template(&mut self) {
+        if !self.has_html_template() {
+            return;
+        }
+        self.generate_all_implied_end_tags_thoroughly();
+        while let Some(id) = self.open.pop() {
+            if self.is_html(id) && self.arena.tag(id) == "template" {
+                break;
+            }
+        }
+        self.clear_afe_to_marker();
+        self.template_modes.pop();
+        self.reset_insertion_mode();
     }
 
     fn process_after_head(&mut self, token: Token) {
@@ -1231,12 +1350,12 @@ impl Builder {
                     self.foster = false;
                 }
                 "form" => {
-                    if self.form.is_none()
-                        && !self.in_table_scope("td")
-                        && !self.in_table_scope("th")
-                    {
+                    let parsing_template = self.parsing_template_contents();
+                    if !(self.form.is_some() && !parsing_template) {
                         let id = self.insert_element("form", attrs.into_iter().collect());
-                        self.form = Some(id);
+                        if !parsing_template {
+                            self.form = Some(id);
+                        }
                         self.pop();
                     }
                 }
@@ -1257,6 +1376,7 @@ impl Builder {
                         self.reset_insertion_mode();
                     }
                 }
+                "template" => self.process_in_head(Token::EndTag { name }),
                 "body" | "caption" | "col" | "colgroup" | "html" | "tbody" | "td" | "tfoot"
                 | "th" | "thead" | "tr" => {}
                 _ => {
@@ -1591,44 +1711,77 @@ impl Builder {
     }
 
     fn reset_insertion_mode(&mut self) {
-        for &id in self.open.iter().rev() {
-            if !self.is_html(id) {
-                continue;
+        let mut last = false;
+        let mut idx = self.open.len().saturating_sub(1);
+        loop {
+            let id = self.open[idx];
+            if idx == 0 {
+                last = true;
             }
-            let tag = self.arena.tag(id);
-            match tag {
-                "td" | "th" => {
-                    self.mode = Mode::InCell;
-                    return;
+            if self.is_html(id) {
+                let tag = self.arena.tag(id);
+                match tag {
+                    "td" | "th" if !last => {
+                        self.mode = Mode::InCell;
+                        return;
+                    }
+                    "tr" => {
+                        self.mode = Mode::InRow;
+                        return;
+                    }
+                    "tbody" | "thead" | "tfoot" => {
+                        self.mode = Mode::InTableBody;
+                        return;
+                    }
+                    "caption" => {
+                        self.mode = Mode::InCaption;
+                        return;
+                    }
+                    "colgroup" => {
+                        self.mode = Mode::InColumnGroup;
+                        return;
+                    }
+                    "table" => {
+                        self.mode = Mode::InTable;
+                        return;
+                    }
+                    "template" => {
+                        self.mode = self
+                            .template_modes
+                            .last()
+                            .copied()
+                            .unwrap_or(Mode::InTemplate);
+                        return;
+                    }
+                    "head" if !last => {
+                        self.mode = Mode::InHead;
+                        return;
+                    }
+                    "body" => {
+                        self.mode = Mode::InBody;
+                        return;
+                    }
+                    "frameset" => {
+                        self.mode = Mode::InFrameset;
+                        return;
+                    }
+                    "html" => {
+                        self.mode = if self.head.is_none() {
+                            Mode::BeforeHead
+                        } else {
+                            Mode::AfterHead
+                        };
+                        return;
+                    }
+                    _ => {}
                 }
-                "tr" => {
-                    self.mode = Mode::InRow;
-                    return;
-                }
-                "tbody" | "thead" | "tfoot" => {
-                    self.mode = Mode::InTableBody;
-                    return;
-                }
-                "caption" => {
-                    self.mode = Mode::InTable;
-                    return;
-                }
-                "colgroup" => {
-                    self.mode = Mode::InTable;
-                    return;
-                }
-                "table" => {
-                    self.mode = Mode::InTable;
-                    return;
-                }
-                "body" => {
-                    self.mode = Mode::InBody;
-                    return;
-                }
-                _ => {}
             }
+            if last || idx == 0 {
+                self.mode = Mode::InBody;
+                return;
+            }
+            idx -= 1;
         }
-        self.mode = Mode::InBody;
     }
 
     fn reprocess(&mut self, token: Token) {
@@ -1653,12 +1806,14 @@ impl Builder {
                 let attrs: HashMap<String, String> = attrs.into_iter().collect();
                 match name.as_str() {
                     "html" => {
-                        for (k, v) in attrs {
-                            if let Kind::Element {
-                                attrs: ref mut a, ..
-                            } = self.arena.nodes[self.open[0]].kind
-                            {
-                                a.entry(k).or_insert(v);
+                        if !self.parsing_template_contents() {
+                            for (k, v) in attrs {
+                                if let Kind::Element {
+                                    attrs: ref mut a, ..
+                                } = self.arena.nodes[self.open[0]].kind
+                                {
+                                    a.entry(k).or_insert(v);
+                                }
                             }
                         }
                     }
@@ -1671,14 +1826,19 @@ impl Builder {
                         });
                     }
                     "body" => {
-                        self.frameset_ok = false;
-                        if let Some(b) = self.body
-                            && let Kind::Element {
-                                attrs: ref mut a, ..
-                            } = self.arena.nodes[b].kind
-                        {
-                            for (k, v) in attrs {
-                                a.entry(k).or_insert(v);
+                        let body_second = self.open.len() > 1
+                            && self.is_html(self.open[1])
+                            && self.arena.tag(self.open[1]) == "body";
+                        if body_second && !self.parsing_template_contents() {
+                            self.frameset_ok = false;
+                            if let Some(b) = self.body
+                                && let Kind::Element {
+                                    attrs: ref mut a, ..
+                                } = self.arena.nodes[b].kind
+                            {
+                                for (k, v) in attrs {
+                                    a.entry(k).or_insert(v);
+                                }
                             }
                         }
                     }
@@ -1711,14 +1871,15 @@ impl Builder {
                         self.frameset_ok = false;
                     }
                     "form" => {
-                        let p_in_scope = self.in_button_scope("p");
-                        if self.form.is_some() {
-                        } else {
-                            if p_in_scope {
+                        let parsing_template = self.parsing_template_contents();
+                        if !(self.form.is_some() && !parsing_template) {
+                            if self.in_button_scope("p") {
                                 self.close_p();
                             }
                             let id = self.insert_element("form", attrs);
-                            self.form = Some(id);
+                            if !parsing_template {
+                                self.form = Some(id);
+                            }
                         }
                     }
                     "li" => {
@@ -1974,6 +2135,12 @@ impl Builder {
             }
             Token::EndTag { name } => match name.as_str() {
                 "template" => self.process_in_head(Token::EndTag { name }),
+                "form" if self.parsing_template_contents() => {
+                    if self.in_scope("form") {
+                        self.generate_implied_end_tags(None);
+                        self.pop_until("form");
+                    }
+                }
                 "body" => {
                     if self.in_scope("body") {
                         self.mode = Mode::AfterBody;
@@ -1996,11 +2163,11 @@ impl Builder {
                 }
                 "form" => {
                     let node = self.form.take();
-                    if self.in_scope("form") && node.is_some() {
+                    if let Some(id) = node
+                        && self.node_in_scope(id)
+                    {
                         self.generate_implied_end_tags(None);
-                        if let Some(id) = node {
-                            self.open.retain(|&n| n != id);
-                        }
+                        self.open.retain(|&n| n != id);
                     }
                 }
                 "p" => {
@@ -2072,6 +2239,50 @@ impl Builder {
             Token::Comment(c) => self.insert_comment(&c),
             Token::ProcessingInstruction { target, data } => self.insert_pi(&target, &data),
             Token::Doctype(_) => {}
+        }
+    }
+
+    fn process_in_template(&mut self, token: Token) {
+        match token {
+            Token::Text(_)
+            | Token::Comment(_)
+            | Token::ProcessingInstruction { .. }
+            | Token::Doctype(_) => self.process_in_body(token),
+            Token::StartTag {
+                name,
+                attrs,
+                self_closing,
+            } => match name.as_str() {
+                "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script"
+                | "style" | "template" | "title" => {
+                    self.process_in_head(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing,
+                    });
+                }
+                _ => {
+                    let new_mode = match name.as_str() {
+                        "caption" | "colgroup" | "tbody" | "tfoot" | "thead" => Mode::InTable,
+                        "col" => Mode::InColumnGroup,
+                        "tr" => Mode::InTableBody,
+                        "td" | "th" => Mode::InRow,
+                        _ => Mode::InBody,
+                    };
+                    self.template_modes.pop();
+                    self.template_modes.push(new_mode);
+                    self.mode = new_mode;
+                    self.reprocess(Token::StartTag {
+                        name,
+                        attrs,
+                        self_closing,
+                    });
+                }
+            },
+            Token::EndTag { name } if name == "template" => {
+                self.process_in_head(Token::EndTag { name });
+            }
+            Token::EndTag { .. } => {}
         }
     }
 
@@ -2522,6 +2733,7 @@ impl Builder {
             Mode::InTableBody => self.process_in_table_body(token),
             Mode::InRow => self.process_in_row(token),
             Mode::InCell => self.process_in_cell(token),
+            Mode::InTemplate => self.process_in_template(token),
             Mode::InFrameset => self.process_in_frameset(token),
             Mode::AfterFrameset => self.process_after_frameset(token),
             Mode::AfterAfterFrameset => self.process_after_after_frameset(token),

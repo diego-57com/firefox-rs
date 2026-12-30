@@ -3,10 +3,10 @@
 //!
 //! Os `.dat` são lidos de `<suite>/tree-construction` (ou `HTML5LIB_TREE`).
 //! Cada teste tem `#data` (input) e `#document` (dump esperado). Casos com
-//! `#document-fragment`, `#script-on`/`#script-off` ou dumps com
-//! construtores não suportados (template/`content`) são ignorados. Elementos
+//! `#document-fragment` e `#script-on`/`#script-off` são ignorados. Elementos
 //! e atributos em namespaces (SVG/MathML) são suportados (`<svg local>`,
-//! `<math local>`, `xlink href`, `xml lang`). Nós ao nível do documento
+//! `<math local>`, `xlink href`, `xml lang`), bem como o conteúdo de
+//! `<template>` (o pseudo-nó `content` do dump). Nós ao nível do documento
 //! (DOCTYPE, comentários, PI) e filhos não-elemento de `<html>` não entram na
 //! serialização porque `Document` contém apenas os filhos elemento de
 //! `<html>`.
@@ -225,6 +225,39 @@ fn parse_pi_line(content: &str) -> Option<(String, String)> {
     Some((target.to_string(), data.to_string()))
 }
 
+/// Consome um filho ou atributo na linha `content` (profundidade `depth`),
+/// avançando `*i` o número de linhas gasto (um elemento recursivo pode gastar
+/// várias).
+fn parse_dump_child(
+    lines: &[String],
+    i: &mut usize,
+    depth: usize,
+    content: &str,
+    el: &mut El,
+) -> Option<()> {
+    if let Some((target, data)) = parse_pi_line(content) {
+        *i += 1;
+        el.children.push(Child::Pi { target, data });
+        return Some(());
+    }
+    if parse_element_line(content).is_some() {
+        let child = parse_element_at(lines, i, depth)?;
+        el.children.push(Child::El(child));
+        return Some(());
+    }
+    *i += 1;
+    if let Some(c) = parse_comment_line(content) {
+        el.children.push(Child::Comment(c));
+    } else if let Some(t) = parse_text_line(content) {
+        el.children.push(Child::Text(t));
+    } else if let Some((k, v)) = parse_attr_line(content) {
+        el.attrs.push((k, v));
+    } else {
+        return None;
+    }
+    Some(())
+}
+
 /// Parseia um elemento na linha `lines[*i]` (profundidade `depth`) e consome
 /// os filhos/attrs seguintes (mesma profundidade + 1).
 fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El> {
@@ -252,27 +285,24 @@ fn parse_element_at(lines: &[String], i: &mut usize, depth: usize) -> Option<El>
         if d2 != depth + 1 {
             return None;
         }
-        if let Some((target, data)) = parse_pi_line(&content2) {
+        // O dump representa o *template contents* como um pseudo-nó `content`
+        // cujos filhos aparecem na profundidade depth+2. A árvore `Node` expõe
+        // esses filhos diretamente sob `<template>`.
+        if content2 == "content" && el.tag == "template" && !el.foreign {
             *i += 1;
-            el.children.push(Child::Pi { target, data });
+            while *i < lines.len() {
+                let (d3, content3) = parse_dump_line(&lines[*i])?;
+                if d3 <= depth + 1 {
+                    break;
+                }
+                if d3 != depth + 2 {
+                    return None;
+                }
+                parse_dump_child(lines, i, depth + 2, &content3, &mut el)?;
+            }
             continue;
         }
-        let is_element = parse_element_line(&content2).is_some();
-        if is_element {
-            let child = parse_element_at(lines, i, depth + 1)?;
-            el.children.push(Child::El(child));
-            continue;
-        }
-        *i += 1;
-        if let Some(c) = parse_comment_line(&content2) {
-            el.children.push(Child::Comment(c));
-        } else if let Some(t) = parse_text_line(&content2) {
-            el.children.push(Child::Text(t));
-        } else if let Some((k, v)) = parse_attr_line(&content2) {
-            el.attrs.push((k, v));
-        } else {
-            return None;
-        }
+        parse_dump_child(lines, i, depth + 1, &content2, &mut el)?;
     }
     Some(el)
 }

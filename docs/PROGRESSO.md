@@ -399,10 +399,53 @@
 - 63 testes no workspace (61 unitários + 2 conformidade), `clippy -D warnings`
   e `fmt` limpos
 
-## Próximos passos (2026-12-29)
+## 2026-12-30 — Template/`content` no tree construction (1725/1725) ✅
+
+- `gecko/src/tree.rs`:
+  - novo `Kind::TemplateContents` interno (documento-fragmento do `<template>`
+    HTML) e `Mode::InTemplate` + pilha `template_modes` no `Builder`; cada
+    `<template>` HTML passa a ter um nó `TemplateContents` e os filhos são
+    inseridos lá; `Arena::to_node` achata o conteúdo como filhos do `<template>`
+    na API pública/serialização e `deep_clone`/`clone_detached` cobrem o novo
+    tipo de nó
+  - regras da spec para `<template>` em *in head* (atributos, marcador na lista
+    de formatação ativa, `frameset-ok = false`, entrada em `InTemplate`), fecho
+    `</template>` (implied end tags completos, pop até ao template, limpeza até
+    ao marcador, pop do modo e reset do insertion mode) e processamento das
+    tags de `InTemplate` (delegação para `InHead`/`InBody` e troca de modo
+    conforme a tag)
+  - `appropriate_place`/`place_for`: conteúdo de `<template>` como destino de
+    inserção e foster parenting com a regra "último `template` ou `table`" da
+    spec (texto/nós foster ficam dentro do conteúdo do template quando aplicável)
+  - `reset_insertion_mode` completo (último elemento, `td`/`th` só fora do
+    último, `head`, `template` → topo de `template_modes`, `html` →
+    `BeforeHead`/`AfterHead`); `is_special`/scope atualizados (`template`,
+    `select`, `source`, `track`, etc.) e
+    `generate_all_implied_end_tags_thoroughly`
+  - ponteiro de `form` e regras de `form`/`html`/`body` dentro de conteúdo de
+    template (`parsing_template_contents`): `<form>` interior não altera o
+    ponteiro global e fecha por scope; tags `html`/`body` não fundem atributos
+    no documento enquanto há template aberto
+  - tags `template` encaminhadas corretamente em `InTable`/`InColumnGroup`;
+    `<template>` em SVG continua a ser elemento foreign comum (sem `content`)
+- `gecko/src/parser.rs`: novo teste unitário
+  `templates_with_nested_content_form_plaintext_and_foster_parenting`
+  (templates aninhados, template em `<head>`, `form` isolado, foster parenting
+  dentro do conteúdo, `<plaintext>` literal e `<template>` SVG)
+- `gecko/tests/html5lib_tree_construction.rs`: o pseudo-nó `content` do dump
+  passa a ser interpretado como contentor transparente (filhos achatados sob o
+  `<template>`); removida a menção a template/`content` como não suportado
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **1601 → 1725 (+124)** casos elegíveis, todos a passar (**100,0%**);
+  ignorados **124 → 0**; os 248 casos de fragmento/scripting continuam fora do
+  total (206 + 42)
+- 64 testes no workspace (62 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos
+
+## Próximos passos (2026-12-30)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Tree construction: `template`/`content`, fragmentos (`#document-fragment`)
+- Tree construction: fragmentos (`#document-fragment`, 206 casos) e scripting (42)
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket

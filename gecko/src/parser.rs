@@ -1488,4 +1488,86 @@ mod tests {
         assert_eq!(ns_of(circle), Some(Namespace::Svg));
         assert_eq!(circle.children().len(), 0);
     }
+
+    #[test]
+    fn templates_with_nested_content_form_plaintext_and_foster_parenting() {
+        // O conteúdo de <template> é exposto sob o elemento (achatado na API
+        // pública) e sobrevive a templates aninhados e atributos.
+        let doc = parse(
+            "<!doctype html><body><template id=t><p>um</p><template><b>dois</b></template></template>",
+        );
+        let mut out = String::new();
+        doc.serialize(&mut out);
+        assert_eq!(
+            out,
+            "<head></head><body><template id=\"t\"><p>um</p><template><b>dois</b></template></template></body>"
+        );
+        let t = find(&doc, "template").unwrap();
+        assert_eq!(t.attr("id"), Some("t"));
+        assert_eq!(t.children().len(), 2);
+        assert_eq!(find(t, "b").unwrap().text_content(), "dois");
+
+        // Em <head>, <template> é permitido e o seu conteúdo não fecha o head;
+        // os elementos seguintes continuam no body.
+        let doc = parse("<!doctype html><template id=h><meta name=x></template><p>depois");
+        let mut out = String::new();
+        doc.serialize(&mut out);
+        assert_eq!(
+            out,
+            "<head><template id=\"h\"><meta name=\"x\"></template></head><body><p>depois</p></body>"
+        );
+
+        // Dentro de <template> o ponteiro de form não é definido/limpo: o
+        // <form> interior fecha-se normalmente e o exterior continua ativo.
+        let doc = parse(
+            "<!doctype html><form id=fora><template><form id=dentro><input></form></template>\
+             <input id=depois></form>",
+        );
+        let fora = find(&doc, "form").unwrap();
+        assert_eq!(fora.attr("id"), Some("fora"));
+        let dentro = find(find(fora, "template").unwrap(), "form").unwrap();
+        assert_eq!(dentro.attr("id"), Some("dentro"));
+        assert_eq!(
+            fora.children().iter().map(Node::tag).collect::<Vec<_>>(),
+            vec![Some("template"), Some("input")]
+        );
+        assert_eq!(fora.children()[1].attr("id"), Some("depois"));
+
+        // Foster parenting dentro de uma tabela em <template> fica no
+        // conteúdo do template, antes da tabela (não escapa para fora).
+        let doc = parse(
+            "<!doctype html><body><template><table>abc<tr><td>x</td></tr></table></template>",
+        );
+        let mut out = String::new();
+        doc.serialize(&mut out);
+        assert_eq!(
+            out,
+            "<head></head><body><template>abc<table><tbody><tr><td>x</td></tr></tbody></table></template></body>"
+        );
+
+        // <plaintext> no conteúdo do template torna o resto (incluindo o
+        // `</template>`) texto literal; o fecho implícito no EOF preserva tudo.
+        let doc = parse("<!doctype html><body><template><plaintext>a</template>b");
+        let template = find(&doc, "template").unwrap();
+        assert_eq!(template.text_content(), "a</template>b");
+        let plaintext = find(template, "plaintext").unwrap();
+        assert_eq!(plaintext.text_content(), "a</template>b");
+        assert_eq!(find(&doc, "body").unwrap().children().len(), 1);
+
+        // `<template>` em SVG é um elemento foreign comum, sem `content`.
+        let doc = parse("<svg><template><circle/></template></svg>");
+        let svg = find(&doc, "svg").unwrap();
+        let svg_template = find(svg, "template").unwrap();
+        assert!(matches!(
+            svg_template,
+            Node::Element {
+                ns: Namespace::Svg,
+                ..
+            }
+        ));
+        assert_eq!(find(svg_template, "circle").unwrap().tag(), Some("circle"));
+        let mut out = String::new();
+        doc.serialize(&mut out);
+        assert!(out.contains("<svg><template><circle></circle></template></svg>"));
+    }
 }

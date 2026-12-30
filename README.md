@@ -10,7 +10,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
 | WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
-| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1601/1601 elegíveis) | ~30% |
+| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1725/1725 elegíveis) | ~30% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
@@ -38,6 +38,9 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - Texto raw em `script`/`style`/`title`, elementos void, fecho implícito
 - Conteúdo foreign SVG/MathML com namespaces, ajustes de nomes e pontos de
   integração HTML, e *breakout* para HTML
+- `<template>` completo: *template contents* próprio, modos de inserção
+  (`in template`), templates aninhados, foster parenting dentro do conteúdo e
+  interação com `form`/`plaintext`, expostos como filhos na API pública
 - Estrutura implícita `html`/`head`/`body`, serialização de volta a HTML
 - Utilitário: `firefox-rs --dump-html ficheiro.html`
 
@@ -78,10 +81,13 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - `tree`: construção de árvore HTML5 em arena (modos de inserção, *adoption
   agency*, *foster parenting*, *active formatting elements*, quirks mode,
   frameset-ok, ruby, select/`<selectedcontent>`, conteúdo foreign SVG/MathML
-  com namespaces, ajustes de nomes, pontos de integração HTML e *breakout*) —
-  **1601/1601 (100%)** nos casos elegíveis dos testes `.dat` da WPT (DOCTYPE com
-  quirks/limited-quirks, comentários, instruções de processamento e conteúdo
-  foreign; restam apenas 124 casos de template/`content`)
+  com namespaces, ajustes de nomes, pontos de integração HTML e *breakout*,
+  conteúdo de `<template>` com `TemplateContents` interno, `Mode::InTemplate`
+  e pilha de modos de template, foster parenting no conteúdo do template e
+  ponteiro de `form` isolado dentro de templates) —
+  **1725/1725 (100%)** nos casos elegíveis dos testes `.dat` da WPT (DOCTYPE com
+  quirks/limited-quirks, comentários, instruções de processamento, conteúdo
+  foreign e template; 0 ignorados entre os casos elegíveis)
 - `parser`: tokenizer incremental (`Tokenizer`/`TokenizerState`) com mudanças de
   estado pedidas pelo tree builder (RCDATA/RAWTEXT/script/plaintext), secções
   CDATA em conteúdo foreign (em HTML viram comentário *bogus*), instruções de
@@ -96,7 +102,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
 - `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
-- 63 testes no workspace (`cargo test --workspace`)
+- 64 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura
