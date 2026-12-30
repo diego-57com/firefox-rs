@@ -510,6 +510,10 @@ struct Builder {
     ignore_lf: bool,
     /// Mudança de estado do tokenizer pedida pelo tree builder.
     tokenizer_state: Option<TokenizerState>,
+    /// Elemento de contexto destacado da árvore (fragment parsing).
+    fragment_context: Option<usize>,
+    /// O contexto do fragmento é um elemento `html` (cria head/body implícitos).
+    fragment_html_root: bool,
 }
 
 impl Builder {
@@ -537,11 +541,58 @@ impl Builder {
             frameset_ok: true,
             ignore_lf: false,
             tokenizer_state: None,
+            fragment_context: None,
+            fragment_html_root: false,
         }
+    }
+
+    /// Inicializa o construtor para *fragment parsing* com o elemento de
+    /// contexto indicado (destacado, fora da pilha de abertos).
+    fn new_fragment(context_ns: Namespace, context_tag: &str) -> Self {
+        let mut b = Self::new();
+        let ctx = b.arena.make(Kind::Element {
+            tag: context_tag.to_string(),
+            attrs: HashMap::new(),
+            ns: context_ns,
+        });
+        b.fragment_context = Some(ctx);
+        b.fragment_html_root = context_ns == Namespace::Html && context_tag == "html";
+        if context_ns == Namespace::Html && context_tag == "template" {
+            b.template_modes.push(Mode::InTemplate);
+        }
+        b.tokenizer_state = match (context_ns, context_tag) {
+            (Namespace::Html, "title" | "textarea") => {
+                Some(TokenizerState::FragmentText { rcdata: true })
+            }
+            (Namespace::Html, "style" | "xmp" | "iframe" | "noembed" | "noframes" | "script") => {
+                Some(TokenizerState::FragmentText { rcdata: false })
+            }
+            (Namespace::Html, "plaintext") => Some(TokenizerState::Plaintext),
+            _ => None,
+        };
+        b.reset_insertion_mode();
+        b.original_mode = b.mode;
+        b
     }
 
     fn current(&self) -> usize {
         *self.open.last().unwrap()
+    }
+
+    /// *Adjusted current node* da spec: o elemento de contexto quando a pilha
+    /// só contém o `html` raiz (caso de fragmento); caso contrário o nó atual.
+    fn adjusted_current(&self) -> usize {
+        match self.fragment_context {
+            Some(ctx) if self.open.len() == 1 => ctx,
+            _ => self.current(),
+        }
+    }
+
+    /// `true` se o elemento de contexto do fragmento é um elemento HTML com
+    /// este nome local.
+    fn fragment_context_is_html(&self, tag: &str) -> bool {
+        self.fragment_context
+            .is_some_and(|id| self.is_html(id) && self.arena.tag(id) == tag)
     }
 
     fn current_tag(&self) -> &str {
@@ -622,9 +673,10 @@ impl Builder {
             .any(|&id| self.is_html(id) && self.arena.tag(id) == "template")
     }
 
-    /// `true` quando o parser está a analisar conteúdo de `<template>`.
+    /// `true` quando o parser está a analisar conteúdo de `<template>`
+    /// (inclui o caso de fragmento com contexto `template`).
     fn parsing_template_contents(&self) -> bool {
-        self.has_html_template()
+        self.has_html_template() || self.fragment_context_is_html("template")
     }
 
     /// *Appropriate place for inserting a node* com `overrideTarget` opcional.
@@ -1714,9 +1766,12 @@ impl Builder {
         let mut last = false;
         let mut idx = self.open.len().saturating_sub(1);
         loop {
-            let id = self.open[idx];
+            let mut id = self.open[idx];
             if idx == 0 {
                 last = true;
+                if let Some(ctx) = self.fragment_context {
+                    id = ctx;
+                }
             }
             if self.is_html(id) {
                 let tag = self.arena.tag(id);
@@ -2006,6 +2061,10 @@ impl Builder {
                         self.frameset_ok = false;
                     }
                     "input" => {
+                        // Num fragmento com contexto <select>, <input> é ignorado.
+                        if self.fragment_context_is_html("select") {
+                            return;
+                        }
                         if self.in_scope("select") {
                             self.pop_until("select");
                         }
@@ -2084,6 +2143,10 @@ impl Builder {
                         }
                     }
                     "select" => {
+                        // Num fragmento com contexto <select>, o token é ignorado.
+                        if self.fragment_context_is_html("select") {
+                            return;
+                        }
                         // Spec atual: <select> dentro de <select> apenas fecha o
                         // exterior; o novo token é ignorado.
                         if self.in_scope("select") {
@@ -2321,7 +2384,7 @@ impl Builder {
             },
             Token::EndTag { name } if name == "frameset" && self.current_tag() != "html" => {
                 self.pop();
-                if self.current_tag() != "frameset" {
+                if self.fragment_context.is_none() && self.current_tag() != "frameset" {
                     self.mode = Mode::AfterFrameset;
                 }
             }
@@ -2484,7 +2547,7 @@ impl Builder {
     /// Dispatcher da spec: decide se o token segue as regras de conteúdo
     /// foreign (SVG/MathML) ou as regras do modo de inserção HTML corrente.
     fn use_foreign_rules(&self, token: &Token) -> bool {
-        let cur = self.current();
+        let cur = self.adjusted_current();
         match self.arena.ns(cur) {
             Namespace::Html => false,
             Namespace::MathMl => {
@@ -2556,7 +2619,7 @@ impl Builder {
                     });
                     return;
                 }
-                let ns = self.arena.ns(self.current());
+                let ns = self.arena.ns(self.adjusted_current());
                 let mut map: HashMap<String, String> = attrs.into_iter().collect();
                 let mut tag = name;
                 match ns {
@@ -2758,7 +2821,10 @@ impl Builder {
                     self.process_in_body(token);
                 }
                 Token::EndTag { ref name } if name == "html" => {
-                    self.mode = Mode::AfterAfterBody;
+                    // Em "after body", num fragmento o `</html>` é ignorado.
+                    if !(self.mode == Mode::AfterBody && self.fragment_context.is_some()) {
+                        self.mode = Mode::AfterAfterBody;
+                    }
                 }
                 other => {
                     self.mode = Mode::InBody;
@@ -2784,24 +2850,38 @@ impl Builder {
             self.mode,
             Mode::InFrameset | Mode::AfterFrameset | Mode::AfterAfterFrameset
         );
-        if self.head.is_none() && !frameset_mode {
-            let id = self.insert_element("head", HashMap::new());
-            self.head = Some(id);
-            self.pop();
-        }
-        if self.body.is_none() && !frameset_mode {
-            let id = self.insert_element("body", HashMap::new());
-            self.body = Some(id);
+        let fragment = self.fragment_context.is_some();
+        // Num fragmento só o contexto `html` produz head/body implícitos.
+        let implicit_structure = !fragment || self.fragment_html_root;
+        if implicit_structure {
+            if self.head.is_none() && !frameset_mode {
+                let id = self.insert_element("head", HashMap::new());
+                self.head = Some(id);
+                self.pop();
+            }
+            if self.body.is_none() && !frameset_mode {
+                let id = self.insert_element("body", HashMap::new());
+                self.body = Some(id);
+            }
         }
         self.sync_selectedcontent();
-        // Document contém os filhos de <html> (compatibilidade com a API atual).
         let html = self.open[0];
-        let children = self.arena.nodes[html]
-            .children
-            .iter()
-            .filter(|&&c| self.arena.is_el(c))
-            .map(|&c| self.arena.to_node(c))
-            .collect();
+        let children: Vec<Node> = if fragment {
+            // O resultado do fragmento inclui texto, comentários e PI na raiz.
+            self.arena.nodes[html]
+                .children
+                .iter()
+                .map(|&c| self.arena.to_node(c))
+                .collect()
+        } else {
+            // Document contém os filhos elemento de <html> (API atual).
+            self.arena.nodes[html]
+                .children
+                .iter()
+                .filter(|&&c| self.arena.is_el(c))
+                .map(|&c| self.arena.to_node(c))
+                .collect()
+        };
         Node::Document(children)
     }
 }
@@ -2821,6 +2901,30 @@ pub(crate) fn build_from_tokenizer(tokenizer: &mut Tokenizer) -> Node {
     let mut b = Builder::new();
     loop {
         let cdata_allowed = b.arena.ns(b.current()) != Namespace::Html;
+        let Some(token) = tokenizer.next_token(cdata_allowed) else {
+            break;
+        };
+        b.step(token);
+        if let Some(state) = b.tokenizer_state.take() {
+            tokenizer.switch_to(state);
+        }
+    }
+    b.finish()
+}
+
+/// Constrói o fragmento a partir do tokenizer, aplicando o estado inicial de
+/// tokenização ditado pelo elemento de contexto.
+pub(crate) fn build_fragment_from_tokenizer(
+    tokenizer: &mut Tokenizer,
+    context_ns: Namespace,
+    context_tag: &str,
+) -> Node {
+    let mut b = Builder::new_fragment(context_ns, context_tag);
+    if let Some(state) = b.tokenizer_state.take() {
+        tokenizer.switch_to(state);
+    }
+    loop {
+        let cdata_allowed = b.arena.ns(b.adjusted_current()) != Namespace::Html;
         let Some(token) = tokenizer.next_token(cdata_allowed) else {
             break;
         };

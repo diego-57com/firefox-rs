@@ -442,10 +442,53 @@
 - 64 testes no workspace (62 unitários + 2 conformidade), `clippy -D warnings`
   e `fmt` limpos
 
+## 2026-12-30 — Fragment parsing no tree construction (1931/1931) ✅
+
+- `gecko/src/parser.rs`:
+  - nova API pública `parse_fragment(html, context_ns, context_tag)` (normaliza
+    CR/CRLF como `parse` e delega em `tree::build_fragment_from_tokenizer`)
+  - novo estado `TokenizerState::FragmentText { rcdata }`: nos contextos de
+    fragmento `title`/`textarea` (RCDATA) e `style`/`xmp`/`iframe`/`noembed`/
+    `noframes`/`script` (RAWTEXT/script) não existe *appropriate end tag
+    token*, pelo que o resto do input é texto (entidades só em RCDATA, NUL →
+    U+FFFD); `plaintext` reutiliza `Plaintext`
+- `gecko/src/tree.rs`:
+  - `Builder::new_fragment`: elemento de contexto destacado (`fragment_context`)
+    fora da pilha, `html` raiz na pilha, estado inicial do tokenizer consoante
+    o contexto, `InTemplate` empilhado para contexto `template` e
+    `reset_insertion_mode` a usar o contexto quando o nó é o primeiro da pilha
+    (último); ponteiro de `form` nulo
+  - `adjusted_current` usado no dispatcher HTML/foreign, no namespace dos
+    elementos foreign e no `CDATA`; `fragment_context_is_html` e
+    `parsing_template_contents` incluem o contexto `template`
+  - `finish` em modo fragmento devolve todos os filhos da raiz (elementos,
+    texto, comentários e PI) e só cria `head`/`body` implícitos quando o
+    contexto é `html`
+  - regras de fragmento: `<input>` e `<select>` ignorados com contexto
+    `select`, `</html>` ignorado em *after body*, `</frameset>` não muda para
+    *after frameset* em fragmento, `</template>` sem template na pilha ignorado
+- `gecko/tests/html5lib_tree_construction.rs`:
+  - passou a interpretar `#document-fragment` (namespace `svg`/`math` + tag
+    local) e a converter o dump de fragmento em HTML esperado com todos os nós
+    de topo (incluindo texto, comentários, PI e o pseudo-nó `content` de
+    `<template>`); casos com `#script-on`/`#script-off` continuam fora do total
+  - novo `dump_to_fragment_expected`
+- `gecko/src/parser.rs`: novo teste unitário
+  `fragment_parsing_contexts_raw_text_and_foreign` (div, RCDATA/RAWTEXT/script/
+  plaintext, `html`/`head`/`frameset`, tabelas, `select`, `template`, SVG/MathML
+  e pontos de integração)
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **1725 → 1931 (+206)** casos elegíveis, todos a passar (**100,0%**);
+  ignorados **0**; restam 42 casos de scripting fora do total (30 `#script-off`
+  de `noscript` + 12 `#script-on` com execução de scripts)
+- 65 testes no workspace (63 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos
+
 ## Próximos passos (2026-12-30)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Tree construction: fragmentos (`#document-fragment`, 206 casos) e scripting (42)
+- Tree construction: 42 casos de scripting (30 `#script-off` de `noscript` +
+  12 `#script-on` com execução de scripts)
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket

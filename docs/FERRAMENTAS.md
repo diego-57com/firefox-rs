@@ -60,7 +60,7 @@ Fluxo executado com a CLI oficial:
 
 | Necessidade | Recurso oficial | Aplicação em `gecko/` |
 |---|---|---|
-| HTML5 tokenizer/tree construction | `html5lib/html5lib-tests`, `servo/html5ever` | `parser.rs` (tokenizer próprio, 4214/4214 = 100%) + `tree.rs` (1725/1725 = 100% dos casos elegíveis, incluindo SVG/MathML, atributos com namespace e template/`content`) |
+| HTML5 tokenizer/tree construction | `html5lib/html5lib-tests`, `servo/html5ever` | `parser.rs` (tokenizer próprio, 4214/4214 = 100%) + `tree.rs` (1931/1931 = 100% dos casos elegíveis, incluindo SVG/MathML, atributos com namespace, template/`content` e fragmentos) |
 | CSS parsing/cascata/seletores | `servo/cssaparser`, `servo/selectors`, **Stylo** (já usado dentro do Firefox real) | `style.rs` |
 | Layout/Frames | Servo layout, `euclid`, `taffy` (flexbox/grid) | `frame.rs`, `layout.rs` |
 | JavaScript | `boa_engine` (✅ já integrado), `deno_core`/V8, `rquickjs` | `js.rs` |
@@ -76,12 +76,12 @@ Medições executadas nesta máquina (2026-12-30):
 
 | Verificação | Resultado |
 |---|---|
-| `cargo test --workspace` | ✅ 64/64 testes (62 unitários + 2 conformidade) |
+| `cargo test --workspace` | ✅ 65/65 testes (63 unitários + 2 conformidade) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 erros, 0 avisos |
 | `cargo fmt --all -- --check` | ✅ limpo |
 | `rust-anything doctor` | ✅ tudo o que é obrigatório está instalado |
 | `html5lib-tests` tokenizer (`cargo test -p gecko --test html5lib_conformance -- --nocapture`) | ✅ **4214/4214 = 100,0%** em `Data state` incluindo `doubleEscaped` (36 casos fora desse âmbito) |
-| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ✅ **1725/1725 = 100,0%** dos casos elegíveis (comparação estrita; 0 ignorados; 248 casos de fragmento/scripting fora do total) |
+| WPT tree construction (`.dat`, `cargo test -p gecko --test html5lib_tree_construction -- --nocapture`) | ✅ **1931/1931 = 100,0%** dos casos elegíveis (comparação estrita; 0 ignorados; 42 casos de scripting fora do total) |
 | Renderização 100% Rust (`--render`) | ✅ PNG com fontes reais, tokens Proton e `<script>` executado por Boa |
 | Navegação real / sites complexos | ❌ ainda depende de WebView2 |
 | Compositor, GPU, a11y, input/hit-testing | ❌ 0% no motor próprio |

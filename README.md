@@ -10,7 +10,7 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 |---|---|
 | Shell / UI (Proton: ícones e tokens oficiais) | ~45% |
 | WebExtensions (APIs, eventos, `webRequest`, `scripting`, `contextMenus`, `downloads`, `notifications`) | ~30% |
-| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1725/1725 elegíveis) | ~30% |
+| Gecko: HTML/DOM (tokenizer WHATWG 100%; tree construction WPT 1931/1931 elegíveis, inclui fragmentos) | ~30% |
 | Gecko: CSS / cascata | ~20% |
 | Gecko: Layout / Frames / Reflow (flexbox, inline, incremental) | ~18% |
 | Gecko: Pintura / DisplayList / fontes reais | ~15% |
@@ -41,6 +41,10 @@ o WebView2 provisoriamente onde o motor ainda não chega.
 - `<template>` completo: *template contents* próprio, modos de inserção
   (`in template`), templates aninhados, foster parenting dentro do conteúdo e
   interação com `form`/`plaintext`, expostos como filhos na API pública
+- Fragment parsing (`parse_fragment`): contextos HTML/SVG/MathML, *adjusted
+  current node*, estados iniciais do tokenizer (RCDATA/RAWTEXT/script/plaintext
+  sem *appropriate end tag*), regras de `select`/tabelas/`template`/foreign e
+  `#document-fragment` a 100% (206 casos)
 - Estrutura implícita `html`/`head`/`body`, serialização de volta a HTML
 - Utilitário: `firefox-rs --dump-html ficheiro.html`
 
@@ -84,25 +88,28 @@ o WebView2 provisoriamente onde o motor ainda não chega.
   com namespaces, ajustes de nomes, pontos de integração HTML e *breakout*,
   conteúdo de `<template>` com `TemplateContents` interno, `Mode::InTemplate`
   e pilha de modos de template, foster parenting no conteúdo do template e
-  ponteiro de `form` isolado dentro de templates) —
-  **1725/1725 (100%)** nos casos elegíveis dos testes `.dat` da WPT (DOCTYPE com
-  quirks/limited-quirks, comentários, instruções de processamento, conteúdo
-  foreign e template; 0 ignorados entre os casos elegíveis)
+  ponteiro de `form` isolado dentro de templates, fragment parsing com
+  `fragment_context`/`adjusted_current` e regras de contexto por modo) —
+  **1931/1931 (100%)** nos casos elegíveis dos testes `.dat` da WPT (1725
+  documentos + 206 fragmentos: DOCTYPE com quirks/limited-quirks, comentários,
+  instruções de processamento, conteúdo foreign, template e fragmentos; 0
+  ignorados; 42 casos de scripting continuam fora do total)
 - `parser`: tokenizer incremental (`Tokenizer`/`TokenizerState`) com mudanças de
-  estado pedidas pelo tree builder (RCDATA/RAWTEXT/script/plaintext), secções
+  estado pedidas pelo tree builder (RCDATA/RAWTEXT/script/plaintext), incluindo
+  `FragmentText` para contextos de fragmento sem *appropriate end tag*, secções
   CDATA em conteúdo foreign (em HTML viram comentário *bogus*), instruções de
   processamento `<?target data?>` (alvos `xml`/`xml-stylesheet` e sintaxe
   inválida viram comentários *bogus*; EOF descarta a PI incompleta),
   `Node::ProcessingInstruction` serializado como `<?target data?>`, namespace
-  em `Node::Element` (`Html`/`Svg`/`MathMl`) e serialização que só trata
-  elementos HTML como void
+  em `Node::Element` (`Html`/`Svg`/`MathMl`), serialização que só trata
+  elementos HTML como void e `parse_fragment(html, ns, contexto)`
 - `dom`/`frame`/`layout`: propagação do namespace dos elementos; elementos
   criados por script ficam no namespace HTML
 - `webext`: funções puras do host verificadas por `rust-anything` (404 casos +
   158 held-out), integradas nos handlers `runtime.getURL`, `tabs.remove`,
   `contextMenus.create` e `notifications.create` do `.exe`
 - `font`: cadeia de fallback (Segoe UI / Symbols / Emoji / DejaVu)
-- 64 testes no workspace (`cargo test --workspace`)
+- 65 testes no workspace (`cargo test --workspace`)
 - Diagnóstico: `--gecko-dump`, `--render`, `--dump-html`, `--dump-css`, `--dump-layout`
 
 ## Estrutura

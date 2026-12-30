@@ -210,6 +210,11 @@ pub(crate) enum TokenizerState {
     Rawtext(String),
     Script,
     Plaintext,
+    /// Estado de texto de um fragmento (contexto RCDATA/RAWTEXT/script): não
+    /// existe *appropriate end tag token*, pelo que o resto do input é texto.
+    FragmentText {
+        rcdata: bool,
+    },
 }
 
 const QUIRKS_PUBLIC_EXACT: [&str; 3] = [
@@ -783,6 +788,19 @@ impl Tokenizer {
             }
             TokenizerState::Rcdata(tag) => self.read_raw_text(&tag, true),
             TokenizerState::Rawtext(tag) => self.read_raw_text(&tag, false),
+            TokenizerState::FragmentText { rcdata } => {
+                let rest: String = self.chars[self.pos..]
+                    .iter()
+                    .collect::<String>()
+                    .replace('\0', "\u{FFFD}");
+                self.pos = self.chars.len();
+                let text = if rcdata {
+                    decode_entities(&rest, false)
+                } else {
+                    rest
+                };
+                Some(Token::Text(text))
+            }
         }
     }
 
@@ -1117,6 +1135,21 @@ pub fn parse(html: &str) -> Node {
     };
     let mut tokenizer = Tokenizer::new(html);
     crate::tree::build_from_tokenizer(&mut tokenizer)
+}
+
+/// Analisa um fragmento HTML com o elemento de contexto indicado (namespace e
+/// nome local), devolvendo um `Document` cujos filhos são os nós do fragmento.
+pub fn parse_fragment(html: &str, context_ns: Namespace, context_tag: &str) -> Node {
+    // Pré-processamento WHATWG: CR LF e CR isolado passam a LF.
+    let normalized;
+    let html = if html.contains('\r') {
+        normalized = html.replace("\r\n", "\n").replace('\r', "\n");
+        normalized.as_str()
+    } else {
+        html
+    };
+    let mut tokenizer = Tokenizer::new(html);
+    crate::tree::build_fragment_from_tokenizer(&mut tokenizer, context_ns, context_tag)
 }
 
 #[cfg(test)]
@@ -1569,5 +1602,181 @@ mod tests {
         let mut out = String::new();
         doc.serialize(&mut out);
         assert!(out.contains("<svg><template><circle></circle></template></svg>"));
+    }
+
+    #[test]
+    fn fragment_parsing_contexts_raw_text_and_foreign() {
+        fn ser(node: &Node) -> String {
+            let mut s = String::new();
+            node.serialize(&mut s);
+            s
+        }
+        fn ns_of(node: &Node) -> Option<Namespace> {
+            match node {
+                Node::Element { ns, .. } => Some(*ns),
+                _ => None,
+            }
+        }
+
+        // Contexto div: os filhos do fragmento ficam directamente na raiz,
+        // incluindo texto, elementos e comentários.
+        let doc = parse_fragment("olá<b>x</b><!--c-->", Namespace::Html, "div");
+        assert_eq!(ser(&doc), "olá<b>x</b><!--c-->");
+
+        // RCDATA/RAWTEXT/script/plaintext: não há end tag apropriado no
+        // fragmento, pelo que tudo o que resta é texto (entidades só em RCDATA).
+        let ta = parse_fragment("a &amp; <b></textarea>c", Namespace::Html, "textarea");
+        assert_eq!(ta.children()[0].text_content(), "a & <b></textarea>c");
+        let style = parse_fragment("&#65;<b></style>", Namespace::Html, "style");
+        assert_eq!(style.text_content(), "&#65;<b></style>");
+        let script = parse_fragment("<!-- inside </script> -->", Namespace::Html, "script");
+        assert_eq!(script.text_content(), "<!-- inside </script> -->");
+        let plaintext = parse_fragment("</plaintext>", Namespace::Html, "plaintext");
+        assert_eq!(plaintext.text_content(), "</plaintext>");
+
+        // Contexto html: cria head/body implícitos (mesmo sem input).
+        assert_eq!(
+            ser(&parse_fragment("", Namespace::Html, "html")),
+            "<head></head><body></body>"
+        );
+        assert_eq!(
+            ser(&parse_fragment("olá", Namespace::Html, "html")),
+            "<head></head><body>olá</body>"
+        );
+        assert_eq!(
+            ser(&parse_fragment("</html><!--x-->", Namespace::Html, "html")),
+            "<head></head><body></body><!--x-->"
+        );
+
+        // Contexto head e frameset.
+        assert_eq!(
+            ser(&parse_fragment("<title>t</title>", Namespace::Html, "head")),
+            "<title>t</title>"
+        );
+        assert_eq!(
+            ser(&parse_fragment(
+                "</frameset><frame>",
+                Namespace::Html,
+                "frameset"
+            )),
+            "<frame></frame>"
+        );
+
+        // Contextos de tabela: os end tags sem alvo em table scope são ignorados.
+        assert_eq!(
+            ser(&parse_fragment("<a><tr>", Namespace::Html, "table")),
+            "<a></a><tbody><tr></tr></tbody>"
+        );
+        assert_eq!(
+            ser(&parse_fragment("</td><a>", Namespace::Html, "td")),
+            "<a></a>"
+        );
+        assert_eq!(
+            ser(&parse_fragment("</tr><td>", Namespace::Html, "tr")),
+            "<td></td>"
+        );
+        assert_eq!(
+            ser(&parse_fragment(
+                "<td><table></table><td>",
+                Namespace::Html,
+                "tr"
+            )),
+            "<td><table></table></td><td></td>"
+        );
+
+        // Contexto select: <input>/<select> são ignorados; <textarea> entra em RCDATA.
+        assert_eq!(
+            ser(&parse_fragment(
+                "<input><select><option>X",
+                Namespace::Html,
+                "select"
+            )),
+            "<option>X</option>"
+        );
+        assert_eq!(
+            ser(&parse_fragment(
+                "<textarea><option>",
+                Namespace::Html,
+                "select"
+            )),
+            "<textarea>&lt;option&gt;</textarea>"
+        );
+
+        // Contexto template: forms aninhados são permitidos e o conteúdo de
+        // um <template> no input fica no seu content.
+        assert_eq!(
+            ser(&parse_fragment("<form><form>", Namespace::Html, "template")),
+            "<form><form></form></form>"
+        );
+        let doc = parse_fragment(
+            "<template><form><input name=q></form><div>d</div></template>",
+            Namespace::Html,
+            "template",
+        );
+        assert_eq!(
+            ser(&doc),
+            "<template><form><input name=\"q\"></form><div>d</div></template>"
+        );
+        assert_eq!(find(&doc, "template").unwrap().children().len(), 2);
+
+        // Contexto foreign: breakout para HTML vs. elementos no namespace do contexto.
+        let doc = parse_fragment("<font color></font>X", Namespace::Svg, "path");
+        let html_font = &doc.children()[0];
+        assert_eq!(html_font.tag(), Some("font"));
+        assert_eq!(ns_of(html_font), Some(Namespace::Html));
+        assert_eq!(html_font.attr("color"), Some(""));
+        assert_eq!(ser(&doc), "<font color=\"\"></font>X");
+
+        let doc = parse_fragment("<font></font>X", Namespace::Svg, "path");
+        let svg_font = &doc.children()[0];
+        assert_eq!(ns_of(svg_font), Some(Namespace::Svg));
+        assert_eq!(ser(&doc), "<font></font>X");
+
+        // MathML text integration point: texto/NUL seguem regras HTML; mglyph
+        // e malignmark continuam foreign.
+        let doc = parse_fragment("\0x", Namespace::MathMl, "ms");
+        assert_eq!(doc.text_content(), "x");
+        assert_eq!(
+            parse_fragment("\0x", Namespace::Svg, "path").text_content(),
+            "\u{FFFD}x"
+        );
+        assert_eq!(
+            parse_fragment("\0x", Namespace::MathMl, "annotation-xml").text_content(),
+            "\u{FFFD}x"
+        );
+        let doc = parse_fragment("<mglyph><b>", Namespace::MathMl, "ms");
+        assert_eq!(
+            doc.children()
+                .iter()
+                .map(|n| (n.tag().unwrap_or(""), ns_of(n)))
+                .collect::<Vec<_>>(),
+            vec![
+                ("mglyph", Some(Namespace::MathMl)),
+                ("b", Some(Namespace::Html))
+            ]
+        );
+
+        // SVG HTML integration point: start tags seguem HTML; end tags seguem foreign.
+        assert_eq!(
+            ser(&parse_fragment("<frameset>X", Namespace::Svg, "desc")),
+            "X"
+        );
+        assert_eq!(
+            ser(&parse_fragment(
+                "<div><h1>X</h1></div>",
+                Namespace::Svg,
+                "foreignObject"
+            )),
+            "<div><h1>X</h1></div>"
+        );
+
+        // Contexto svg svg: breakout `</p>` cria HTML <p>; depois volta a foreign.
+        let doc = parse_fragment("</p><foo>", Namespace::Svg, "svg");
+        assert_eq!(ser(&doc), "<p></p><foo></foo>");
+        assert_eq!(ns_of(&doc.children()[0]), Some(Namespace::Html));
+        assert_eq!(ns_of(&doc.children()[1]), Some(Namespace::Svg));
+        let doc = parse_fragment("<p></p><foo>", Namespace::Svg, "svg");
+        assert_eq!(ns_of(&doc.children()[0]), Some(Namespace::Html));
+        assert_eq!(ns_of(&doc.children()[1]), Some(Namespace::Svg));
     }
 }

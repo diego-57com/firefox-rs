@@ -22,7 +22,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gecko::parser;
+use gecko::parser::{self, Namespace};
 
 fn suite_dir() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("HTML5LIB_TESTS") {
@@ -338,6 +338,36 @@ fn dump_to_expected(lines: &[String]) -> Option<String> {
     Some(s)
 }
 
+/// Converte um dump `#document` de um caso `#document-fragment` na
+/// serialização do `DocumentFragment` devolvido por `parse_fragment` (todos os
+/// nós de topo, incluindo texto, comentários e PI).
+fn dump_to_fragment_expected(lines: &[String]) -> Option<String> {
+    let mut s = String::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let (d, content) = parse_dump_line(&lines[i])?;
+        if d != 0 {
+            return None;
+        }
+        if let Some((target, data)) = parse_pi_line(&content) {
+            Child::Pi { target, data }.serialize(&mut s);
+            i += 1;
+        } else if parse_element_line(&content).is_some() {
+            let el = parse_element_at(lines, &mut i, 0)?;
+            Child::El(el).serialize(&mut s);
+        } else {
+            i += 1;
+            if let Some(c) = parse_comment_line(&content) {
+                Child::Comment(c).serialize(&mut s);
+            } else {
+                let t = parse_text_line(&content)?;
+                Child::Text(t).serialize(&mut s);
+            }
+        }
+    }
+    Some(s)
+}
+
 // ---------------------------------------------------------------------------
 // Parsing dos casos `.dat`
 // ---------------------------------------------------------------------------
@@ -345,6 +375,7 @@ fn dump_to_expected(lines: &[String]) -> Option<String> {
 struct Case {
     input: String,
     expected: Option<String>,
+    fragment: Option<(Namespace, String)>,
 }
 
 /// Junta linhas de continuação do dump (texto, comentários e PI com quebras
@@ -388,9 +419,9 @@ fn parse_dat(content: &str) -> Vec<Case> {
         let input = block[data_idx + 1..errors_idx].join("\n");
         if block
             .iter()
-            .any(|l| matches!(*l, "#document-fragment" | "#script-on" | "#script-off"))
+            .any(|l| matches!(*l, "#script-on" | "#script-off"))
         {
-            continue; // features não suportadas
+            continue; // scripting ainda não suportado
         }
         let Some(doc_rel) = block[errors_idx + 1..]
             .iter()
@@ -399,6 +430,17 @@ fn parse_dat(content: &str) -> Vec<Case> {
             continue;
         };
         let doc_idx = errors_idx + 1 + doc_rel;
+        let fragment = block[errors_idx + 1..doc_idx]
+            .iter()
+            .position(|l| *l == "#document-fragment")
+            .map(|rel| {
+                let ctx = block[errors_idx + 1 + rel + 1].trim();
+                match ctx.split_once(' ') {
+                    Some(("svg", rest)) => (Namespace::Svg, rest.to_string()),
+                    Some(("math", rest)) => (Namespace::MathMl, rest.to_string()),
+                    _ => (Namespace::Html, ctx.to_string()),
+                }
+            });
         let mut end = block.len();
         while end > doc_idx + 1 && block[end - 1].is_empty() {
             end -= 1;
@@ -408,8 +450,16 @@ fn parse_dat(content: &str) -> Vec<Case> {
             .map(|s| s.to_string())
             .collect();
         let dump_lines = join_dump_continuations(&raw_dump);
-        let expected = dump_to_expected(&dump_lines);
-        cases.push(Case { input, expected });
+        let expected = if fragment.is_some() {
+            dump_to_fragment_expected(&dump_lines)
+        } else {
+            dump_to_expected(&dump_lines)
+        };
+        cases.push(Case {
+            input,
+            expected,
+            fragment,
+        });
     }
     cases
 }
@@ -453,7 +503,10 @@ fn html5lib_tree_construction() {
                 skipped += 1;
                 continue;
             };
-            let actual = parser::parse(&c.input);
+            let actual = match &c.fragment {
+                Some((ns, tag)) => parser::parse_fragment(&c.input, *ns, tag),
+                None => parser::parse(&c.input),
+            };
             let mut a = String::new();
             actual.serialize(&mut a);
             total += 1;
@@ -463,8 +516,9 @@ fn html5lib_tree_construction() {
                 f_passed += 1;
             } else if f_total - f_passed <= max_fail {
                 println!(
-                    "  FAIL {} input={:?}\n    actual={:?}\n    expected={:?}",
+                    "  FAIL {} {:?} input={:?}\n    actual={:?}\n    expected={:?}",
                     file.file_name().unwrap().to_string_lossy(),
+                    c.fragment,
                     c.input,
                     a,
                     expected
