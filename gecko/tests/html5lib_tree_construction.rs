@@ -376,6 +376,7 @@ struct Case {
     input: String,
     expected: Option<String>,
     fragment: Option<(Namespace, String)>,
+    scripting: bool,
 }
 
 /// Junta linhas de continuação do dump (texto, comentários e PI com quebras
@@ -417,12 +418,7 @@ fn parse_dat(content: &str) -> Vec<Case> {
         };
         let errors_idx = data_idx + 1 + errors_rel;
         let input = block[data_idx + 1..errors_idx].join("\n");
-        if block
-            .iter()
-            .any(|l| matches!(*l, "#script-on" | "#script-off"))
-        {
-            continue; // scripting ainda não suportado
-        }
+        let scripting = block.contains(&"#script-on");
         let Some(doc_rel) = block[errors_idx + 1..]
             .iter()
             .position(|l| *l == "#document")
@@ -450,7 +446,11 @@ fn parse_dat(content: &str) -> Vec<Case> {
             .map(|s| s.to_string())
             .collect();
         let dump_lines = join_dump_continuations(&raw_dump);
-        let expected = if fragment.is_some() {
+        // Casos `#script-on` com `<script>` exigem execução de scripts durante
+        // a análise (document.write, mutações no DOM); ficam fora do total.
+        let expected = if scripting && input.to_ascii_lowercase().contains("<script") {
+            None
+        } else if fragment.is_some() {
             dump_to_fragment_expected(&dump_lines)
         } else {
             dump_to_expected(&dump_lines)
@@ -459,6 +459,7 @@ fn parse_dat(content: &str) -> Vec<Case> {
             input,
             expected,
             fragment,
+            scripting,
         });
     }
     cases
@@ -504,8 +505,10 @@ fn html5lib_tree_construction() {
                 continue;
             };
             let actual = match &c.fragment {
-                Some((ns, tag)) => parser::parse_fragment(&c.input, *ns, tag),
-                None => parser::parse(&c.input),
+                Some((ns, tag)) => {
+                    parser::parse_fragment_with_scripting(&c.input, *ns, tag, c.scripting)
+                }
+                None => parser::parse_with_scripting(&c.input, c.scripting),
             };
             let mut a = String::new();
             actual.serialize(&mut a);

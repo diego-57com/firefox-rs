@@ -484,11 +484,46 @@
 - 65 testes no workspace (63 unitários + 2 conformidade), `clippy -D warnings`
   e `fmt` limpos
 
+## 2026-12-30 — Scripting flag e `<noscript>` no tree construction (1967/1967) ✅
+
+- `gecko/src/parser.rs`:
+  - nova API `parse_with_scripting(html, scripting)` e
+    `parse_fragment_with_scripting(html, ns, contexto, scripting)`; `parse` e
+    `parse_fragment` mantêm o *scripting flag* desligado
+  - pré-processamento (BOM, CR/CRLF) centralizado em `preprocess`
+- `gecko/src/tree.rs`:
+  - campo `scripting` no `Builder` e novo modo `Mode::InHeadNoscript`
+  - `<noscript>` em `<head>`: com scripting ativado segue RAWTEXT; com
+    scripting desativado entra em `in head noscript` (meta/link/basefont/
+    bgsound/noframes/style, comentários, PI e espaço ficam no `<noscript>`;
+    `</noscript>` fecha; `</br>` e qualquer outro token fecham o `noscript`,
+    voltam a `in head` e são reprocessados)
+  - `<noscript>` em `<body>`: RAWTEXT com scripting ativado; elemento normal
+    (filhos analisados) com scripting desativado
+  - fragmento com contexto `noscript`: `FragmentText` (RAWTEXT) com scripting
+    ativado e estado Data com scripting desativado
+- `gecko/tests/html5lib_tree_construction.rs`:
+  - passou a ler `#script-on`/`#script-off` e a chamar as novas APIs com o
+    *scripting flag* do caso; casos `#script-on` com `<script>` no input (6)
+    continuam ignorados por exigirem execução de scripts durante a análise
+    (`document.write`, mutações no DOM)
+  - `noscript01.dat` (18), `tests16.dat` (12), `tests5.dat` (2),
+    `tests18.dat`, `webkit02.dat` (2) e o caso `#script-off` de
+    `processing-instructions.dat` passaram a ser executados (**+36**)
+- `gecko/src/parser.rs`: novo teste unitário
+  `scripting_flag_controls_noscript_in_head_body_and_fragments`
+- Conformidade: tokenizer mantém **4214/4214 (100%)**; tree construction
+  **1931 → 1967 (+36)** casos elegíveis, todos a passar (**100,0%**);
+  ignorados **6** (`scripted_adoption01.dat`, `scripted_ark.dat`,
+  `scripted_foster01.dat` (2), `scripted_webkit01.dat` (2))
+- 66 testes no workspace (64 unitários + 2 conformidade), `clippy -D warnings`
+  e `fmt` limpos
+
 ## Próximos passos (2026-12-30)
 
 - Motor JS (`js.rs`): Canvas 2D, SVG, IndexedDB, `requestAnimationFrame`, Ion JIT (se aplicável)
-- Tree construction: 42 casos de scripting (30 `#script-off` de `noscript` +
-  12 `#script-on` com execução de scripts)
+- Tree construction: executar `<script>` durante a análise para os 6 casos
+  `scripted_*` (document.write, mutações no DOM e foster parenting)
 - Layout: margin collapse completo, hboxes/vboxes mistos, `calc()`
 - Servidor de hover e eventos de clique (hit-testing)
 - Network: storage em disco, caching h2, Preflight CORS, WebSocket

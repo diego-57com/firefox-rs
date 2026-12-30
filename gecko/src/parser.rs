@@ -1123,33 +1123,47 @@ impl Tokenizer {
     }
 }
 
-pub fn parse(html: &str) -> Node {
+/// Pré-processamento WHATWG: BOM inicial removido, CR LF e CR isolado passam a LF.
+fn preprocess<'a>(html: &'a str) -> std::borrow::Cow<'a, str> {
     let html = html.strip_prefix('\u{FEFF}').unwrap_or(html);
-    // Pré-processamento WHATWG: CR LF e CR isolado passam a LF.
-    let normalized;
-    let html = if html.contains('\r') {
-        normalized = html.replace("\r\n", "\n").replace('\r', "\n");
-        normalized.as_str()
+    if html.contains('\r') {
+        std::borrow::Cow::Owned(html.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
-        html
-    };
-    let mut tokenizer = Tokenizer::new(html);
-    crate::tree::build_from_tokenizer(&mut tokenizer)
+        std::borrow::Cow::Borrowed(html)
+    }
+}
+
+/// Analisa um documento HTML com o *scripting flag* desligado (o parser não
+/// executa scripts; `<noscript>` segue as regras de scripting desativado).
+pub fn parse(html: &str) -> Node {
+    parse_with_scripting(html, false)
+}
+
+/// Analisa um documento HTML com o *scripting flag* indicado. O flag altera o
+/// tratamento de `<noscript>` (em `head` e `body`) e o estado inicial do
+/// tokenizer em fragmentos com contexto `noscript`.
+pub fn parse_with_scripting(html: &str, scripting: bool) -> Node {
+    let html = preprocess(html);
+    let mut tokenizer = Tokenizer::new(&html);
+    crate::tree::build_from_tokenizer(&mut tokenizer, scripting)
 }
 
 /// Analisa um fragmento HTML com o elemento de contexto indicado (namespace e
 /// nome local), devolvendo um `Document` cujos filhos são os nós do fragmento.
 pub fn parse_fragment(html: &str, context_ns: Namespace, context_tag: &str) -> Node {
-    // Pré-processamento WHATWG: CR LF e CR isolado passam a LF.
-    let normalized;
-    let html = if html.contains('\r') {
-        normalized = html.replace("\r\n", "\n").replace('\r', "\n");
-        normalized.as_str()
-    } else {
-        html
-    };
-    let mut tokenizer = Tokenizer::new(html);
-    crate::tree::build_fragment_from_tokenizer(&mut tokenizer, context_ns, context_tag)
+    parse_fragment_with_scripting(html, context_ns, context_tag, false)
+}
+
+/// Como `parse_fragment`, com o *scripting flag* indicado.
+pub fn parse_fragment_with_scripting(
+    html: &str,
+    context_ns: Namespace,
+    context_tag: &str,
+    scripting: bool,
+) -> Node {
+    let html = preprocess(html);
+    let mut tokenizer = Tokenizer::new(&html);
+    crate::tree::build_fragment_from_tokenizer(&mut tokenizer, context_ns, context_tag, scripting)
 }
 
 #[cfg(test)]
@@ -1778,5 +1792,87 @@ mod tests {
         let doc = parse_fragment("<p></p><foo>", Namespace::Svg, "svg");
         assert_eq!(ns_of(&doc.children()[0]), Some(Namespace::Html));
         assert_eq!(ns_of(&doc.children()[1]), Some(Namespace::Svg));
+    }
+
+    #[test]
+    fn scripting_flag_controls_noscript_in_head_body_and_fragments() {
+        fn ser(node: &Node) -> String {
+            let mut s = String::new();
+            node.serialize(&mut s);
+            s
+        }
+
+        // Scripting desativado: <noscript> em <head> aceita os elementos de
+        // head (meta, link, style...) e comentários dentro do próprio noscript.
+        assert_eq!(
+            ser(&parse_with_scripting(
+                "<head><noscript><meta><!--c--></noscript>",
+                false
+            )),
+            "<head><noscript><meta><!--c--></noscript></head><body></body>"
+        );
+
+        // Scripting ativado: <noscript> em <head> é RAWTEXT; `</noscript>`
+        // fecha o elemento e o resto segue em "in head".
+        assert_eq!(
+            ser(&parse_with_scripting(
+                "<head><noscript><meta></noscript>",
+                true
+            )),
+            "<head><noscript>&lt;meta&gt;</noscript></head><body></body>"
+        );
+
+        // Em "in head noscript", conteúdo fora de head fecha o noscript e é
+        // reprocessado em <body> (ex.: texto não vazio ou <iframe>).
+        assert_eq!(
+            ser(&parse_with_scripting("<head><noscript>X", false)),
+            "<head><noscript></noscript></head><body>X</body>"
+        );
+        assert_eq!(
+            ser(&parse_with_scripting(
+                "<!doctype html><noscript><iframe></noscript>X",
+                false
+            )),
+            "<head><noscript></noscript></head><body><iframe>&lt;/noscript&gt;X</iframe></body>"
+        );
+
+        // Em <body>, scripting desativado analisa os filhos normalmente.
+        assert_eq!(
+            ser(&parse_with_scripting(
+                "<p><noscript><strong>A</strong></noscript>",
+                false
+            )),
+            "<head></head><body><p><noscript><strong>A</strong></noscript></p></body>"
+        );
+
+        // Scripting ativado: <noscript> em <body> é RAWTEXT.
+        assert_eq!(
+            ser(&parse_with_scripting(
+                "<p><noscript><strong>A</strong></noscript></p>",
+                true
+            )),
+            "<head></head><body><p><noscript>&lt;strong&gt;A&lt;/strong&gt;</noscript></p></body>"
+        );
+
+        // Fragmentos com contexto noscript: Data quando desativado, RAWTEXT
+        // (sem *appropriate end tag*) quando ativado.
+        assert_eq!(
+            ser(&parse_fragment_with_scripting(
+                "<b>x</b>",
+                Namespace::Html,
+                "noscript",
+                false
+            )),
+            "<b>x</b>"
+        );
+        assert_eq!(
+            ser(&parse_fragment_with_scripting(
+                "<b>x</b></noscript>y",
+                Namespace::Html,
+                "noscript",
+                true
+            )),
+            "&lt;b&gt;x&lt;/b&gt;&lt;/noscript&gt;y"
+        );
     }
 }

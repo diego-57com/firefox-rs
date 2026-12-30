@@ -18,6 +18,7 @@ enum Mode {
     BeforeHtml,
     BeforeHead,
     InHead,
+    InHeadNoscript,
     AfterHead,
     InBody,
     Text,
@@ -514,10 +515,12 @@ struct Builder {
     fragment_context: Option<usize>,
     /// O contexto do fragmento é um elemento `html` (cria head/body implícitos).
     fragment_html_root: bool,
+    /// *Scripting flag* do parser (afeta `<noscript>` em `head`/`body`).
+    scripting: bool,
 }
 
 impl Builder {
-    fn new() -> Self {
+    fn new(scripting: bool) -> Self {
         let mut arena = Arena::new();
         let html = arena.make(Kind::Element {
             tag: "html".into(),
@@ -543,13 +546,14 @@ impl Builder {
             tokenizer_state: None,
             fragment_context: None,
             fragment_html_root: false,
+            scripting,
         }
     }
 
     /// Inicializa o construtor para *fragment parsing* com o elemento de
     /// contexto indicado (destacado, fora da pilha de abertos).
-    fn new_fragment(context_ns: Namespace, context_tag: &str) -> Self {
-        let mut b = Self::new();
+    fn new_fragment(context_ns: Namespace, context_tag: &str, scripting: bool) -> Self {
+        let mut b = Self::new(scripting);
         let ctx = b.arena.make(Kind::Element {
             tag: context_tag.to_string(),
             attrs: HashMap::new(),
@@ -565,6 +569,9 @@ impl Builder {
                 Some(TokenizerState::FragmentText { rcdata: true })
             }
             (Namespace::Html, "style" | "xmp" | "iframe" | "noembed" | "noframes" | "script") => {
+                Some(TokenizerState::FragmentText { rcdata: false })
+            }
+            (Namespace::Html, "noscript") if scripting => {
                 Some(TokenizerState::FragmentText { rcdata: false })
             }
             (Namespace::Html, "plaintext") => Some(TokenizerState::Plaintext),
@@ -1173,7 +1180,7 @@ impl Builder {
                 "base" | "basefont" | "bgsound" | "link" | "meta" => {
                     self.insert_void(&name, attrs.into_iter().collect());
                 }
-                "title" | "style" | "noframes" | "script" | "noscript" => {
+                "title" | "style" | "noframes" | "script" => {
                     let attrs = attrs.into_iter().collect();
                     self.insert_element(&name, attrs);
                     self.tokenizer_state = Some(match name.as_str() {
@@ -1183,6 +1190,20 @@ impl Builder {
                     });
                     self.original_mode = self.mode;
                     self.mode = Mode::Text;
+                }
+                "noscript" if self.scripting => {
+                    let attrs = attrs.into_iter().collect();
+                    self.insert_element("noscript", attrs);
+                    self.tokenizer_state = Some(TokenizerState::Rawtext("noscript".into()));
+                    self.original_mode = self.mode;
+                    self.mode = Mode::Text;
+                }
+                "noscript" => {
+                    // Scripting desativado: o conteúdo de <noscript> em <head>
+                    // é analisado no modo "in head noscript".
+                    let attrs = attrs.into_iter().collect();
+                    self.insert_element("noscript", attrs);
+                    self.mode = Mode::InHeadNoscript;
                 }
                 "head" => {}
                 "template" => {
@@ -1219,6 +1240,41 @@ impl Builder {
                 "template" => self.end_template(),
                 _ => {}
             },
+        }
+    }
+
+    /// Modo "in head noscript" (scripting desativado): `<noscript>` em `<head>`
+    /// aceita os elementos permitidos em head; qualquer outra coisa fecha o
+    /// `noscript`, volta a "in head" e reprocessa o token.
+    fn process_in_head_noscript(&mut self, token: Token) {
+        match token {
+            Token::Doctype(_) => {}
+            Token::StartTag { ref name, .. } if name == "html" => self.process_in_body(token),
+            Token::EndTag { ref name } if name == "noscript" => {
+                if self.current_is_html("noscript") {
+                    self.pop();
+                }
+                self.mode = Mode::InHead;
+            }
+            Token::Text(ref t) if t.chars().all(is_ascii_whitespace) => self.process_in_head(token),
+            Token::Comment(_) | Token::ProcessingInstruction { .. } => self.process_in_head(token),
+            Token::StartTag { ref name, .. }
+                if matches!(
+                    name.as_str(),
+                    "basefont" | "bgsound" | "link" | "meta" | "noframes" | "style"
+                ) =>
+            {
+                self.process_in_head(token);
+            }
+            Token::StartTag { ref name, .. } if matches!(name.as_str(), "head" | "noscript") => {}
+            Token::EndTag { ref name } if name != "br" => {}
+            other => {
+                if self.current_is_html("noscript") {
+                    self.pop();
+                }
+                self.mode = Mode::InHead;
+                self.reprocess(other);
+            }
         }
     }
 
@@ -2124,6 +2180,12 @@ impl Builder {
                         self.original_mode = self.mode;
                         self.mode = Mode::Text;
                     }
+                    "noscript" if self.scripting => {
+                        self.insert_element("noscript", attrs);
+                        self.tokenizer_state = Some(TokenizerState::Rawtext("noscript".into()));
+                        self.original_mode = self.mode;
+                        self.mode = Mode::Text;
+                    }
                     "math" => {
                         self.reconstruct_afe();
                         let mut map: HashMap<String, String> = attrs.into_iter().collect();
@@ -2778,6 +2840,7 @@ impl Builder {
                 }
             },
             Mode::InHead => self.process_in_head(token),
+            Mode::InHeadNoscript => self.process_in_head_noscript(token),
             Mode::AfterHead => self.process_after_head(token),
             Mode::InBody => self.process_in_body(token),
             Mode::Text => match token {
@@ -2897,8 +2960,8 @@ impl Afe {
 
 /// Constrói a árvore `Node` a partir do tokenizer incremental, aplicando as
 /// mudanças de estado pedidas pelo tree builder (RCDATA/RAWTEXT/script/etc.).
-pub(crate) fn build_from_tokenizer(tokenizer: &mut Tokenizer) -> Node {
-    let mut b = Builder::new();
+pub(crate) fn build_from_tokenizer(tokenizer: &mut Tokenizer, scripting: bool) -> Node {
+    let mut b = Builder::new(scripting);
     loop {
         let cdata_allowed = b.arena.ns(b.current()) != Namespace::Html;
         let Some(token) = tokenizer.next_token(cdata_allowed) else {
@@ -2918,8 +2981,9 @@ pub(crate) fn build_fragment_from_tokenizer(
     tokenizer: &mut Tokenizer,
     context_ns: Namespace,
     context_tag: &str,
+    scripting: bool,
 ) -> Node {
-    let mut b = Builder::new_fragment(context_ns, context_tag);
+    let mut b = Builder::new_fragment(context_ns, context_tag, scripting);
     if let Some(state) = b.tokenizer_state.take() {
         tokenizer.switch_to(state);
     }
